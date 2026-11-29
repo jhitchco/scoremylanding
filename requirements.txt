@@ -1,4 +1,6 @@
-# The pipeline (python -m debrief) uses only the standard library.
-# These are for the optional on-demand server.
+# Pipeline (python -m debrief.collect / debrief.notify): AES-GCM state and the Railway Bucket.
+cryptography>=42
+boto3>=1.34
+# Web server (server/app.py): public site and the optional on-demand lookup.
 fastapi>=0.110
 uvicorn[standard]>=0.29

@@ -1,0 +1,8 @@
+{
+  "name": "scoremylanding-railway-config",
+  "private": true,
+  "description": "Only for Railway infrastructure as code (.railway/railway.ts, SML-2). The app itself is Python plus static JS.",
+  "devDependencies": {
+    "railway": "3.19.1"
+  }
+}

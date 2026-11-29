@@ -1,3 +1,4 @@
+# Web image: the public site (Railway `web`, SML_LOOKUP=0) or the private lookup server.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
@@ -12,8 +13,11 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY debrief debrief
 COPY server server
 COPY site site
+COPY tests tests
 COPY tails.txt .
-RUN rm -rf site/data
+# A failing Python test fails the build, so Railway never deploys it (this replaces CI).
+# The JS tests need Node and run in the collector image.
+RUN rm -rf site/data && DEBRIEF_OUT=/tmp/test-out python -m unittest discover -s tests && rm -rf tests /tmp/test-out
 
 USER debrief
 VOLUME /data

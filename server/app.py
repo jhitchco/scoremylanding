@@ -9,11 +9,18 @@
 
 A background thread rescores the tails in DEBRIEF_TAILS (or tails.txt) every
 DEBRIEF_REFRESH_HOURS, and rebuilds the fleet benchmark every DEBRIEF_FLEET_DAYS.
+
+Public site mode (Railway `web` service): SML_LOOKUP=0 turns off the tail lookup,
+the refresh thread and the tracked-tail list in /api/health, so nothing identifying
+or billable is reachable. When a Railway Bucket is configured (debrief/bucket.py),
+a sync thread copies the published files from SML_PUBLIC_PREFIX into DEBRIEF_OUT
+every SML_SYNC_MINUTES, and only when the publish.json marker changes.
 """
 
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -22,7 +29,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from debrief import nnumber
+from debrief import bucket, nnumber
 from debrief import fleet as fleet_mod
 from debrief.__main__ import main as score_tails
 from debrief.pipeline import run
@@ -38,13 +45,17 @@ REFRESH_HOURS = float(os.environ.get("DEBRIEF_REFRESH_HOURS", "24"))
 FLEET_TYPES = [t for t in os.environ.get("DEBRIEF_FLEET", "SF50").replace(",", " ").split() if t]
 FLEET_SAMPLE = int(os.environ.get("DEBRIEF_FLEET_SAMPLE", "40"))
 FLEET_DAYS = float(os.environ.get("DEBRIEF_FLEET_DAYS", "7"))
+LOOKUP = os.environ.get("SML_LOOKUP", "1") != "0"
+PUBLIC_PREFIX = os.environ.get("SML_PUBLIC_PREFIX", "public/")
+SYNC_MINUTES = float(os.environ.get("SML_SYNC_MINUTES", "10"))
+MARKER = "publish.json"
 
 log = logging.getLogger("debrief")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 app = FastAPI(title="Approach debrief")
 _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
-_status = {"last_refresh": None, "last_fleet": None, "refreshing": False}
+_status = {"last_refresh": None, "last_fleet": None, "refreshing": False, "last_sync": None, "published": None}
 
 
 def tracked_tails():
@@ -64,6 +75,8 @@ def _lock(key):
 
 @app.get("/api/debrief/{tail}")
 def debrief(tail: str, refresh: bool = False):
+    if not LOOKUP:
+        raise HTTPException(404, "Not found")
     try:
         hex_ = nnumber.resolve(tail)
     except ValueError:
@@ -80,6 +93,8 @@ def debrief(tail: str, refresh: bool = False):
 
 @app.get("/api/health")
 def health():
+    if not LOOKUP:  # public mode: never list tails
+        return {"ok": True, "last_sync": _status["last_sync"], "published": _status["published"]}
     return {"ok": True, "tracked": tracked_tails(), **_status}
 
 
@@ -107,11 +122,52 @@ def _refresh_loop():
         time.sleep(REFRESH_HOURS * 3600)
 
 
+def sync_public(s3, bucket_name, out_dir, prefix, last_marker):
+    """Replace out_dir with the published prefix when its marker changed. Returns the marker seen.
+
+    Downloads into a sibling folder first and swaps it in, so a reader never sees a mix of
+    two publishes. With no marker (nothing published yet) out_dir is left alone.
+    """
+    marker = bucket.read_text(s3, bucket_name, prefix + MARKER)
+    if marker is None or marker == last_marker:
+        return marker if marker is not None else last_marker
+    out_dir = Path(out_dir)
+    new, old = out_dir.with_name(out_dir.name + ".new"), out_dir.with_name(out_dir.name + ".old")
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
+    n = bucket.pull(s3, bucket_name, prefix, str(new))
+    if out_dir.exists():
+        out_dir.rename(old)
+    new.rename(out_dir)
+    shutil.rmtree(old, ignore_errors=True)
+    log.info("synced %d published files from %s", n, prefix)
+    return marker
+
+
+def _sync_loop():
+    s3, name = bucket.client()
+    last = None
+    while True:
+        try:
+            last = sync_public(s3, name, OUT_DIR, PUBLIC_PREFIX, last)
+            _status["last_sync"] = int(time.time())
+            if last:
+                try:
+                    _status["published"] = json.loads(last).get("at")
+                except ValueError:
+                    pass
+        except Exception:
+            log.exception("sync failed")
+        time.sleep(SYNC_MINUTES * 60)
+
+
 @app.on_event("startup")
 def _start():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    if REFRESH_HOURS > 0:
+    if LOOKUP and REFRESH_HOURS > 0:
         threading.Thread(target=_refresh_loop, daemon=True, name="refresh").start()
+    if bucket.configured():
+        threading.Thread(target=_sync_loop, daemon=True, name="sync").start()
 
 
 # Precomputed results first, then the page itself, so /api and /data win over the static site.

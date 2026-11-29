@@ -1,0 +1,113 @@
+"""Railway Bucket (S3-compatible) storage for state and published files.
+
+Credentials come from the variables Railway exposes for a bucket: BUCKET, ENDPOINT,
+REGION, ACCESS_KEY_ID, SECRET_ACCESS_KEY. Without them, `configured()` is False and
+callers keep working from local folders (as on a laptop or in tests).
+
+Keys are always "<prefix><relative path with forward slashes>"; prefixes end in "/".
+Logs name prefixes and counts only, never object contents.
+"""
+
+import os
+
+ENV = ("BUCKET", "ENDPOINT", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
+
+
+def configured(env=None):
+    env = os.environ if env is None else env
+    return all(env.get(k) for k in ENV)
+
+
+def client(env=None):
+    """boto3 S3 client for the Railway Bucket, and the bucket name."""
+    import boto3  # only needed where a bucket is configured
+
+    env = os.environ if env is None else env
+    s3 = boto3.client(
+        "s3",
+        endpoint_url=env["ENDPOINT"],
+        region_name=env.get("REGION") or "auto",
+        aws_access_key_id=env["ACCESS_KEY_ID"],
+        aws_secret_access_key=env["SECRET_ACCESS_KEY"],
+    )
+    return s3, env["BUCKET"]
+
+
+def _norm(prefix):
+    prefix = (prefix or "").lstrip("/")
+    return prefix if not prefix or prefix.endswith("/") else prefix + "/"
+
+
+def list_keys(s3, bucket, prefix):
+    """Every key under prefix (paged)."""
+    prefix = _norm(prefix)
+    keys, token = [], None
+    while True:
+        kw = {"Bucket": bucket, "Prefix": prefix}
+        if token:
+            kw["ContinuationToken"] = token
+        page = s3.list_objects_v2(**kw)
+        keys += [o["Key"] for o in page.get("Contents", [])]
+        if not page.get("IsTruncated"):
+            return keys
+        token = page["NextContinuationToken"]
+
+
+def _local_files(src):
+    out = {}
+    for root, _dirs, files in os.walk(src):
+        for name in files:
+            full = os.path.join(root, name)
+            out[os.path.relpath(full, src).replace(os.sep, "/")] = full
+    return out
+
+
+def pull(s3, bucket, prefix, dest):
+    """Download everything under prefix into dest. Returns the number of files."""
+    prefix = _norm(prefix)
+    n = 0
+    for key in list_keys(s3, bucket, prefix):
+        rel = key[len(prefix):]
+        if not rel or rel.endswith("/"):
+            continue
+        path = os.path.join(dest, *rel.split("/"))
+        os.makedirs(os.path.dirname(path) or dest, exist_ok=True)
+        s3.download_file(bucket, key, path)
+        n += 1
+    return n
+
+
+def push(s3, bucket, src, prefix, delete=False, last=None):
+    """Upload every file in src under prefix. Returns (uploaded, deleted).
+
+    delete=True also removes keys under prefix that no longer exist locally (a mirror).
+    It refuses to mirror an empty folder, so a failed pull can never wipe the bucket.
+    last: a relative path uploaded after everything else (a marker such as publish.json),
+    so a reader that waits for the marker never sees a half-written prefix.
+    """
+    prefix = _norm(prefix)
+    files = _local_files(src)
+    if delete and not files:
+        raise ValueError(f"refusing to mirror an empty folder onto {prefix!r}")
+    order = sorted(k for k in files if k != last) + ([last] if last in files else [])
+    for rel in order:
+        s3.upload_file(files[rel], bucket, prefix + rel)
+    deleted = 0
+    if delete:
+        stale = [k for k in list_keys(s3, bucket, prefix) if k[len(prefix):] not in files]
+        for i in range(0, len(stale), 1000):
+            s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in stale[i:i + 1000]]})
+        deleted = len(stale)
+    return len(order), deleted
+
+
+def read_text(s3, bucket, key):
+    """Contents of one small object, or None if it does not exist."""
+    try:
+        obj = s3.get_object(Bucket=bucket, Key=key)
+    except Exception as e:  # botocore ClientError NoSuchKey / 404
+        code = getattr(e, "response", {}).get("Error", {}).get("Code")
+        if code in ("NoSuchKey", "404", "NotFound"):
+            return None
+        raise
+    return obj["Body"].read().decode()

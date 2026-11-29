@@ -6,3 +6,4 @@ site/data/
 data/
 _site/
 .venv/
+node_modules/
