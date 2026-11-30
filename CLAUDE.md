@@ -14,7 +14,10 @@ He works on Windows PowerShell 5.1: give him `;` between commands, never `&&`.
 - `tools/summarize.js` fleet.json (per-aircraft averages at every Vref). `tools/privacy_check.py` deploy gate.
 - `.github/workflows/collect.yml` every 3 h; state on the `data` branch (force-pushed single commit).
 - `debrief/notify.py` + `tools/notify_render.js` post-flight email after each run. Secrets: SML_SUBSCRIBERS (`TAIL[:VREF]=email`), SMTP_USER, SMTP_PASS (Gmail app password), optional SMTP_HOST/SMTP_FROM. Only flights from the last 4 days are sent; sent state is `state/notify.bin`. Logs must never name a tail or address (Actions logs are public).
-- `server/` + Docker: private on-demand lookup by tail from ADS-B Exchange. Not used by the public site.
+- `server/` + Docker: the web server. With `SML_LOOKUP=0` (Railway `web`) it is the public site: no tail lookup, no refresh thread, no tail list in `/api/health`, and a thread that syncs published files from the Bucket `public/` prefix when `publish.json` changes. With the lookup on it is the private ADS-B Exchange lookup by tail (SML-3 puts that behind sign-in).
+- `debrief/bucket.py` Railway Bucket (S3) helpers: pull, push (optional mirror, refuses an empty folder, marker uploaded last), read_text. Uses Railway's BUCKET/ENDPOINT/REGION/ACCESS_KEY_ID/SECRET_ACCESS_KEY.
+- `.railway/railway.ts` Railway infrastructure as code (`npm install`, then `railway config plan` / `apply`). Moving off GitHub Actions and Pages: SML-2 web service and Bucket, SML-4 collector cron, SML-5 cutover. The Dockerfile build runs the Python tests, so a failing test never deploys.
+- `debrief/owners.py` reads `owner_since.bin` (owner-change dates per tail, encrypted with SML_SECRET). `priority_days.txt` lists days to process before the queue (moving to a Railway variable in SML-4). `tails.txt` is the lookup server's tracked tails.
 
 - `ANALYSIS_VERSION` in collect.py: bump it when stored fields change; days processed under an older version are re-queued behind new days. Go-around categories (practice, weather, over the runway) live in `site/score.js` so they can be tuned without reprocessing.
 
@@ -23,7 +26,8 @@ He works on Windows PowerShell 5.1: give him `;` between commands, never `&&`.
 - Nothing identifying may reach `data/public`: no tail, ICAO, owner, exact time, METAR; no airport/runway/elevation for LADD/PIA aircraft. Extend `tools/privacy_check.py` when adding fields.
 - Landing JSON is a contract between `analyze.measure()`, `collect.public_landing()`, `site/score.js` and `site/app.js`. Change them together; keep tests passing.
 - Never print or commit SML_SECRET.
-- Run `python -m unittest discover -s tests` and `node tests/score.test.js` before committing.
+- Run `python -m unittest discover -s tests` and `node tests/score.test.js` before committing (`pip install -r requirements.txt` first; without fastapi the server tests skip).
+- Work in the Score My Landing Queue in Notion: one branch per ticket (`sml-<n>-slug`), PR into main, Jeremy merges.
 
 ## Ideas not built yet
 - Non-US SF50s (needs a type lookup beyond the FAA registry, e.g. the tar1090 aircraft database).
