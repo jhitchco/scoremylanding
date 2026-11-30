@@ -26,7 +26,7 @@ from collections import defaultdict
 from . import aircraft, anon, owners
 from .adsblol import ingest_day
 from .analyze import analyze
-from .fleet import fleet_registry
+from .fleet import fleet_types
 from .pipeline import airport_db
 from .sources import flatten
 
@@ -159,15 +159,16 @@ def collect_day(key, day, reg, type_code, data_dir, cache_dir, geoid, log=print)
         if not pts:
             continue
         landings, gas, gaps, _ = analyze(pts, db, cache_dir, log=lambda *a: None, geoid_table=geoid, window=window)
-        pid = anon.pseudonym(key, hex_, type_code)
+        tail, t_code = reg[hex_] if isinstance(reg[hex_], tuple) else (reg[hex_], type_code)
+        pid = anon.pseudonym(key, hex_, t_code)
         rec = load_state(key, data_dir, pid)
         if rec is None and not (landings or gas or gaps):
             continue
-        rec = rec or {"pid": pid, "hex": hex_, "type": type_code, "landings": {}, "go_arounds": {}, "unscored": {}}
+        rec = rec or {"pid": pid, "hex": hex_, "type": t_code, "landings": {}, "go_arounds": {}, "unscored": {}}
         # reprocessing a day replaces what an older analysis stored for it
         for k in ("landings", "go_arounds", "unscored"):
             rec[k] = {i: e for i, e in rec.get(k, {}).items() if not window[0] <= e["t"] < window[1]}
-        rec["tail"] = reg[hex_]
+        rec["tail"] = tail
         rec["db_flags"] = days[-1].get("dbFlags", 0)
         rec["desc"] = meta.get("desc")
         rec["year"] = meta.get("year")
@@ -310,9 +311,9 @@ def _public_event(e, restricted):
     return out
 
 
-def publish(key, data_dir, type_code, days_meta):
-    """Regenerate data/public from the state."""
-    pub = os.path.join(data_dir, "public")
+def publish(key, data_dir, type_code, days_meta, pub=None):
+    """Regenerate one type's public files (data/public, or pub) from the state."""
+    pub = pub or os.path.join(data_dir, "public")
     if os.path.isdir(pub):
         shutil.rmtree(pub)
     records = []
@@ -372,7 +373,7 @@ def publish(key, data_dir, type_code, days_meta):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="debrief.collect")
-    ap.add_argument("--type", default="SF50")
+    ap.add_argument("--type", default="SF50", help="one type or several, comma separated (SR20,SR22)")
     ap.add_argument("--data", default="data")
     ap.add_argument("--cache", default=".cache")
     ap.add_argument("--since", default="2025-10-13", help="earliest day to backfill to")
@@ -381,15 +382,19 @@ def main(argv=None):
     ap.add_argument("--day", action="append", help="process this day (repeatable), ignoring the queue")
     ap.add_argument("--priority", default="priority_days.txt", help="file of days to process before the queue")
     ap.add_argument("--publish-only", action="store_true")
+    ap.add_argument("--by-type", action="store_true", help="publish each type to public/<TYPE>/ (SML-7)")
+    ap.add_argument("--prune-raw", action="store_true", help="delete raw tracks of days already scored")
     a = ap.parse_args(argv)
+    types = aircraft.types_arg(a.type)
 
     key = anon.secret(a.data)
     t_start = time.time()
     days_meta = _read_json(os.path.join(a.data, "meta", "days.json"), {})
     geoid = _read_json(os.path.join(a.data, "meta", "geoid.json"), {})
     if not a.publish_only:
-        reg = fleet_registry(a.cache, a.type)
-        print(f"{a.type}: {len(reg)} US registrations")
+        reg = fleet_types(a.cache, types)
+        for t in types:
+            print(f"{t}: {sum(1 for _, x in reg.values() if x == t)} US registrations")
         prio = _priority_days(a.priority, days_meta)
         if prio:
             print(f"priority days first: {len(prio)}")
@@ -400,7 +405,7 @@ def main(argv=None):
                 print("time budget reached")
                 break
             try:
-                stats = collect_day(key, day, reg, a.type.upper(), a.data, a.cache, geoid)
+                stats = collect_day(key, day, reg, types[0], a.data, a.cache, geoid)
             except Exception as e:  # a bad release: record it and move on, so it isn't retried every run
                 print(f"{day}: failed ({type(e).__name__}); marked and skipped")
                 days_meta[str(day)] = {"failed": type(e).__name__, "at": int(time.time()), "v": ANALYSIS_VERSION}
@@ -417,8 +422,34 @@ def main(argv=None):
             _write_json(os.path.join(a.data, "meta", "days.json"), days_meta, indent=0)
             _write_json(os.path.join(a.data, "meta", "geoid.json"), geoid)
             print(f"{day}: {stats['landings']} landings from {stats['aircraft']} aircraft")
-    meta = publish(key, a.data, a.type.upper(), days_meta)
-    print(f"published {meta['landings']} landings from {meta['aircraft_seen']} aircraft over {meta['days']} days")
+    if a.prune_raw:
+        print(f"raw tracks: pruned {prune_raw(os.path.join(a.cache, 'lol'), days_meta)} day(s)")
+    for t in types:
+        pub = os.path.join(a.data, "public", t) if a.by_type else None
+        meta = publish(key, a.data, t, days_meta, pub)
+        print(f"{t}: published {meta['landings']} landings from {meta['aircraft_seen']} aircraft over {meta['days']} days")
+
+
+def prune_raw(raw_dir, days_meta):
+    """Delete a day's raw tracks (and its 'streamed' marker, so it would be fetched again)
+    once that day and the next are scored: nothing reads them after that. Keeps the cache
+    volume small for big fleets. Returns the number of days pruned."""
+    done_dir = os.path.join(raw_dir, "_done")
+    if not os.path.isdir(done_dir):
+        return 0
+    n = 0
+    for name in os.listdir(done_dir):
+        try:
+            day = dt.date.fromisoformat(name)
+        except ValueError:
+            continue
+        if name not in days_meta or str(day + dt.timedelta(days=1)) not in days_meta:
+            continue
+        for path in glob.glob(os.path.join(raw_dir, "*", f"{name}.json")):
+            os.remove(path)
+        os.remove(os.path.join(done_dir, name))
+        n += 1
+    return n
 
 
 if __name__ == "__main__":

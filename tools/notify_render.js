@@ -60,7 +60,7 @@ const avg = sc.length ? Math.round(sc.reduce((a, s) => a + s.score, 0) / sc.leng
 const F = fleet ? fleetCompare(fleet, inp.recent || [], vref, pid) : null;
 const summary = [
   sc.length ? `Last 90 days: ${sc.length} landing${sc.length === 1 ? '' : 's'}, average ${avg}, ${sc.filter(s => s.stable).length} stable at 500 ft. ${T.slope == null ? T.label : `${T.label} (${T.slope > 0 ? '+' : ''}${T.slope} points a month)`}.` : '',
-  F && F.aircraft >= 5 ? `Fleet: ${F.pctScore}th percentile of ${F.aircraft} SF50s on average score.` : '',
+  F && F.aircraft >= 5 ? `Fleet: ${F.pctScore}th percentile of ${F.aircraft} ${fleet.meta && fleet.meta.type ? fleet.meta.type : "SF50"}s on average score.` : '',
 ].filter(Boolean);
 
 const landings = ev.filter(e => !e.ga), gas = ev.filter(e => e.ga);

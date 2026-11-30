@@ -3,11 +3,13 @@
 //
 // web        the public site: server/app.py with the tail lookup off, serving the
 //            published files it syncs from the Bucket's public/ prefix.
-// collector  SML-4, SML-8: python -m debrief.railway every 3 h, the only collector (Dockerfile.collector), with a
-//            volume for the download cache. Secrets are preserve(): set on Railway,
+// collector  SML-4, SML-8: python -m debrief.railway every 3 h for the SF50 (Dockerfile.collector),
+//            with a volume for the download cache. Secrets are preserve(): set on Railway,
 //            never in this file.
-// sml        the Bucket: state/ (private collector state and the id key), public/
-//            (live site data).
+// collector-more  SML-7: the same image for SR20, SR22, SR22T, PC-12 and TBM, state under
+//            state-more/, its own cache volume.
+// sml        the Bucket: state/ and state-more/ (private collector state and the id key),
+//            public/<TYPE>/ (live site data, one folder and marker per type).
 import { bucket, defineRailway, github, group, preserve, project, ref, service, volume } from "railway/iac";
 
 export default defineRailway(() => {
@@ -85,7 +87,40 @@ export default defineRailway(() => {
     },
   });
 
+  // SML-7: the other types in a second collector, so SF50 runs and emails are never slowed
+  // down. Its own state prefix and cache; raw tracks are pruned once scored (big fleets).
+  const moreCache = volume("collector-more-cache", { region: "iad", sizeMB: 20000 });
+
+  const collectorMore = service("collector-more", {
+    source: github("jhitchco/scoremylanding", { branch: "main" }),
+    build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile.collector" },
+    // 30 minutes after the SF50 collector.
+    deploy: { cronSchedule: "53 */3 * * *", restartPolicyType: "NEVER" },
+    volumeMounts: { "/data/cache": moreCache },
+    env: {
+      SML_TYPE: "SR20,SR22,SR22T,PC12,TBM",
+      SML_SINCE: "2026-09-01",
+      SML_MAX_DAYS: "10",
+      SML_MAX_MINUTES: "165",
+      SML_CACHE: "/data/cache",
+      SML_STATE_PREFIX: "state-more/",
+      SML_PRUNE_RAW: "1",
+      SML_PUBLISH_PREFIX: "public/",
+      SML_NOTIFY: "1",
+      SML_SITE_URL: "https://scoremylanding.up.railway.app/",
+      BUCKET: ref(store, "BUCKET"),
+      ENDPOINT: ref(store, "ENDPOINT"),
+      REGION: ref(store, "REGION"),
+      ACCESS_KEY_ID: ref(store, "ACCESS_KEY_ID"),
+      SECRET_ACCESS_KEY: ref(store, "SECRET_ACCESS_KEY"),
+      SMTP_USER: preserve(),
+      SMTP_PASS: preserve(),
+      SMTP_HOST: preserve(),
+      SMTP_FROM: preserve(),
+    },
+  });
+
   return project("scoremylanding", {
-    resources: [group("Score My Landing", [web, collector, store, cache])],
+    resources: [group("Score My Landing", [web, collector, collectorMore, store, cache, moreCache])],
   });
 });
