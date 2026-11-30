@@ -2,6 +2,7 @@ import io
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 from debrief import bucket
 
@@ -16,6 +17,7 @@ class FakeS3:
     def __init__(self):
         self.objects = {}
         self.uploads = []
+        self.flaky = {}  # key: number of downloads to cancel first
 
     def list_objects_v2(self, Bucket, Prefix, ContinuationToken=None):
         keys = sorted(k for k in self.objects if k.startswith(Prefix))
@@ -32,6 +34,9 @@ class FakeS3:
         self.uploads.append(Key)
 
     def download_file(self, Bucket, Key, path):
+        if self.flaky.get(Key):
+            self.flaky[Key] -= 1
+            raise RuntimeError("RequestCanceled")
         with open(path, "wb") as f:
             f.write(self.objects[Key])
 
@@ -50,6 +55,26 @@ def write(root, rel, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(text)
+
+
+class Retry(unittest.TestCase):
+    def test_a_cancelled_download_is_retried(self):
+        s3 = FakeS3()
+        s3.objects["state/a.json"] = b"1"
+        s3.flaky["state/a.json"] = 2
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(bucket.time, "sleep"):
+            self.assertEqual(bucket.pull(s3, "b", "state/", d), 1)
+
+    def test_gives_up_after_the_last_try(self):
+        calls = []
+
+        def fail():
+            calls.append(1)
+            raise RuntimeError("RequestCanceled")
+
+        with self.assertRaises(RuntimeError):
+            bucket._retry(fail, sleep=lambda s: None)
+        self.assertEqual(len(calls), 5)
 
 
 class Bucket(unittest.TestCase):
