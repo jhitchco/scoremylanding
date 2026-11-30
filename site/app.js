@@ -309,8 +309,11 @@ const NS='http://www.w3.org/2000/svg';
 function svg(w,h){const s=document.createElementNS(NS,'svg');s.setAttribute('viewBox',`0 0 ${w} ${h}`);s.setAttribute('width','100%');s.style.display='block';return s}
 function el(t,a,p){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e}
 function txt(p,x,y,s,a={}){const e=el('text',Object.assign({x,y},a),p);e.textContent=s;return e}
+// Speed color, from the same bands the airspeed chart shades: blue while still slowing
+// (above target+20), amber target+10 to +20, green Vref-5 to target+10, red below Vref-5.
+function spdColor(ias,va){return ias==null?css('--path'):ias<vref-5?css('--bad'):ias<=va+10?css('--good'):ias<=va+20?css('--warn'):css('--path')}
 // prof rows: [track nm to threshold, height ft, est IAS, cross-track ft, track error deg, along-track nm]
-function profile(l){
+function profile(l,sc){
  const W=900,H=330,m={l:54,r:18,t:16,b:40},X0=6,X1=-0.5,Y1=2200;
  const sx=x=>m.l+(X0-x)/(X0-X1)*(W-m.l-m.r), sy=y=>H-m.b-(Math.max(0,y)/Y1)*(H-m.t-m.b);
  const s=svg(W,H); s.setAttribute('role','img'); s.setAttribute('aria-label','Vertical profile of the approach against a 3 degree path');
@@ -323,20 +326,22 @@ function profile(l){
  el('rect',{x:sx(0),y:sy(0)-3,width:sx(X1)-sx(0),height:6,fill:css('--ink')},s);
  const P=(l.prof||[]).filter(p=>p[0]<=X0&&p[0]>=X1);
  for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];const turn=Math.abs(b[4])>12&&b[0]>0;
-  el('line',{x1:sx(a[0]),y1:sy(a[1]),x2:sx(b[0]),y2:sy(b[1]),stroke:turn?css('--warn'):css('--path'),'stroke-width':3.5,'stroke-linecap':'round'},s)}
+  const ln={x1:sx(a[0]),y1:sy(a[1]),x2:sx(b[0]),y2:sy(b[1]),stroke:spdColor(b[0]<0?null:b[2],sc.va),'stroke-width':3.5,'stroke-linecap':turn?'butt':'round'};
+  if(turn)ln['stroke-dasharray']='5 4'; el('line',ln,s)}
  for(const k of ['1000ft','500ft']){const g=l.gates[k];if(!g||g.dtg==null)continue;
   el('circle',{cx:sx(g.dtg),cy:sy(g.hat),r:5,fill:css('--panel'),stroke:css('--ink'),'stroke-width':2},s)}
  if(l.td&&l.td.ft!=null){el('circle',{cx:sx(-l.td.ft/6076),cy:sy(0),r:6,fill:css('--good')},s)}
  if(!P.length) txt(s,W/2,H/2,'Profile archived for landings over 400 days old',{'text-anchor':'middle'});
  return s}
-function plan(l){
+function plan(l,sc){
  const W=440,H=360,s=svg(W,H); s.setAttribute('role','img'); s.setAttribute('aria-label','Top-down track relative to the runway');
  const C=2.6,XA=5.5,XB=-1.2, sx=c=>W/2+c/C*(W/2-14), sy=x=>14+(XA-x)/(XA-XB)*(H-28);
  for(let x=0;x<=5;x++){el('line',{x1:14,x2:W-14,y1:sy(x),y2:sy(x),stroke:css('--grid')},s);txt(s,18,sy(x)-4,x?x+' nm':'threshold')}
  el('line',{x1:sx(0),x2:sx(0),y1:sy(XA),y2:sy(0),stroke:css('--mag'),'stroke-dasharray':'6 5','stroke-width':1.5},s);
  el('rect',{x:sx(0)-4,y:sy(0),width:8,height:sy(-(l.rlen||6000)/6076)-sy(0),fill:css('--ink')},s);
- const P=(l.prof||[]).map(p=>[p[5],p[3]/6076]).filter(p=>p[0]<=XA&&p[0]>=XB&&Math.abs(p[1])<=C);
- el('path',{d:P.map((p,i)=>(i?'L':'M')+sx(p[1]).toFixed(1)+' '+sy(p[0]).toFixed(1)).join(' '),fill:'none',stroke:css('--path'),'stroke-width':3,'stroke-linejoin':'round','stroke-linecap':'round'},s);
+ const P=(l.prof||[]).map(p=>[p[5],p[3]/6076,p[2]]).filter(p=>p[0]<=XA&&p[0]>=XB&&Math.abs(p[1])<=C);
+ for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];
+  el('line',{x1:sx(a[1]),y1:sy(a[0]),x2:sx(b[1]),y2:sy(b[0]),stroke:spdColor(b[0]<0?null:b[2],sc.va),'stroke-width':3,'stroke-linecap':'round'},s)}
  for(const k of ['1000ft','500ft']){const g=l.gates[k];if(g&&g.x<=XA&&Math.abs(g.c/6076)<C)el('circle',{cx:sx(g.c/6076),cy:sy(g.x),r:5,fill:css('--panel'),stroke:css('--ink'),'stroke-width':2},s)}
  return s}
 function speed(l,sc){
@@ -349,9 +354,12 @@ function speed(l,sc){
  for(let y=Math.ceil(Y0/20)*20;y<=Y1;y+=20){el('line',{x1:m.l,x2:W-m.r,y1:sy(y),y2:sy(y),stroke:css('--grid')},s);txt(s,m.l-6,sy(y)+4,y,{'text-anchor':'end'})}
  el('line',{x1:m.l,x2:W-m.r,y1:sy(vref),y2:sy(vref),stroke:css('--mag'),'stroke-width':1.5},s);txt(s,m.l+6,sy(vref)-5,'Vref '+vref,{fill:css('--mag')});
  for(let x=6;x>=0;x-=2)txt(s,sx(x),H-m.b+18,x+' nm',{'text-anchor':'middle'});
- el('path',{d:P.map((p,i)=>(i?'L':'M')+sx(p[0]).toFixed(1)+' '+sy(p[2]).toFixed(1)).join(' '),fill:'none',stroke:css('--path'),'stroke-width':3,'stroke-linejoin':'round'},s);
+ for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];
+  el('line',{x1:sx(a[0]),y1:sy(a[2]),x2:sx(b[0]),y2:sy(b[2]),stroke:spdColor(b[2],sc.va),'stroke-width':3,'stroke-linecap':'round'},s)}
  for(const k of ['1000ft','500ft']){const g=l.gates[k];if(g&&g.dtg!=null&&g.dtg<=X0)el('circle',{cx:sx(g.dtg),cy:sy(g.ias),r:5,fill:css('--panel'),stroke:css('--ink'),'stroke-width':2},s)}
  return s}
+function spdKey(sc){const k=(c,t)=>`<span class="key" style="background:${css(c)}"></span>${t}`;
+ return `${k('--path','slowing, above '+(sc.va+20)+' kt')}, ${k('--warn',(sc.va+10)+' to '+(sc.va+20))}, ${k('--good',(vref-5)+' to '+(sc.va+10))}, ${k('--bad','below '+(vref-5))}.`}
 function cell(v,cls=''){return `<td class="${cls}">${v}</td>`}
 function renderCard(){
  const l=D.landings.find(x=>x.id===sel)||(D.go_arounds||[]).find(x=>x.id===sel); if(!l) return; const s=scoreLanding(l,vref); if(!l.ga){const cc=closeCall(l,vref); if(cc.length){s.findings=s.findings.filter(f=>f.k!=='good');s.findings.unshift({k:'bad',t:'Close call: '+cc.join('; ')+'.'})}} const c=$('card'); const GA=l.ga?gaInfo(l):null;
@@ -360,14 +368,14 @@ function renderCard(){
  const when=[fmtD(l),fmtT(l)].filter(Boolean).join(', ');
  c.innerHTML=`<div class="ttl"><div><h2>${where}</h2><div class="sub">${GA?`<b>${GA.cat}.</b> ${GA.where}. `:''}${l.apt_name?esc(l.apt_name)+'. ':''}${when}. ${l.align>=3?`Straight-in, established ${l.align} nm out`:`Visual pattern, rolled out on final ${l.align} nm out`}. Wind ${wtxt}, ${Math.round(w.hw||0)>=0?Math.round(w.hw||0)+' kt head':Math.round(-w.hw)+' kt tail'}, ${Math.round(Math.abs(w.xw||0))} kt cross. Runway ${l.apt?'':'about '}${(l.rlen||0).toLocaleString()} ft.</div></div>
  <div class="big"><div class="n ${vc(s.verdict)}">${s.score}</div><div class="v ${vc(s.verdict)}">${GA?'Go-around, ':''}${s.verdict}</div></div></div>
- <div class="fig"><h3>Vertical profile</h3><div id="pf"></div><p class="cap">Blue is the flown path, amber where the airplane was still turning onto final. Circles mark the 1,000 and 500 ft gates; the green dot is the estimated touchdown.</p></div>
- <div class="two"><div class="fig"><h3>From above</h3><div id="pl"></div><p class="cap">Runway points up. Dashed magenta is the extended centerline.</p></div>
+ <div class="fig"><h3>Vertical profile</h3><div id="pf"></div><p class="cap">The flown path is colored by estimated airspeed: ${spdKey(s)} Dashed where the airplane was still turning onto final. Circles mark the 1,000 and 500 ft gates; the green dot is the estimated touchdown.</p></div>
+ <div class="two"><div class="fig"><h3>From above</h3><div id="pl"></div><p class="cap">Runway points up. Dashed magenta is the extended centerline. Same airspeed colors.</p></div>
  <div class="fig"><h3>Estimated airspeed</h3><div id="sp"></div><p class="cap">Green band: Vref−5 to target+10. Amber: up to target+20, the stable limit. Target here is ${s.va} KIAS.</p></div></div>
  <div class="tbl"><table><thead><tr><th>Gate</th><th>Height</th><th>Path</th><th>Est. IAS</th><th>vs Vref</th><th>Sink fpm</th><th>Track off</th><th>Off centerline</th></tr></thead><tbody id="gt"></tbody></table></div>
  <div class="two"><div class="sec" style="margin-top:22px"><h3>Findings</h3><ul class="fd">${s.findings.map(f=>`<li class="${f.k}">${f.t}</li>`).join('')}</ul></div>
  <div class="sec" style="margin-top:22px"><h3>Conditions</h3><ul class="fd cx">${(s.context.length?s.context:['No extenuating conditions found.']).map(t=>`<li>${t}</li>`).join('')}</ul>
  <div class="metar">${esc(l.metar||'')}</div></div></div>`;
- $('pf').appendChild(profile(l));$('pl').appendChild(plan(l));$('sp').appendChild(speed(l,s));
+ $('pf').appendChild(profile(l,s));$('pl').appendChild(plan(l,s));$('sp').appendChild(speed(l,s));
  const rows=[['5 nm','5nm'],['3 nm','3nm'],['1,000 ft','1000ft'],['1 nm','1nm'],['500 ft','500ft']];
  let h='';
  for(const [n,k] of rows){const g=l.gates[k]; if(!g){h+=`<tr>${cell(n)}<td colspan="7" style="text-align:left;color:var(--ink2)">not on final this far out</td></tr>`;continue}
