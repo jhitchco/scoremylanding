@@ -75,19 +75,25 @@ def _local_files(src):
     return out
 
 
-def pull(s3, bucket, prefix, dest):
-    """Download everything under prefix into dest. Returns the number of files."""
+def pull(s3, bucket, prefix, dest, workers=16):
+    """Download everything under prefix into dest, several files at a time (one by one,
+    700 files took minutes, and the web service shows a blank site until its first pull
+    finishes). Returns the number of files; any file that still fails raises."""
+    from concurrent.futures import ThreadPoolExecutor
+
     prefix = _norm(prefix)
-    n = 0
+    jobs = []
     for key in list_keys(s3, bucket, prefix):
         rel = key[len(prefix):]
         if not rel or rel.endswith("/"):
             continue
         path = os.path.join(dest, *rel.split("/"))
         os.makedirs(os.path.dirname(path) or dest, exist_ok=True)
-        _retry(s3.download_file, bucket, key, path)
-        n += 1
-    return n
+        jobs.append((key, path))
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        for f in [ex.submit(_retry, s3.download_file, bucket, k, p) for k, p in jobs]:
+            f.result()
+    return len(jobs)
 
 
 def push(s3, bucket, src, prefix, delete=False, last=None):
