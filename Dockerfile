@@ -20,8 +20,8 @@ COPY tails.txt .
 RUN rm -rf site/data && DEBRIEF_OUT=/tmp/test-out python -m unittest discover -s tests && rm -rf tests /tmp/test-out
 
 USER debrief
-VOLUME /data
+# No VOLUME: Railway rejects it (use a Railway volume). PORT comes from Railway, 8000 elsewhere.
 EXPOSE 8000
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=4).status==200 else 1)"
-CMD ["uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/api/health' % __import__('os').environ.get('PORT','8000'),timeout=4).status==200 else 1)"
+CMD ["sh", "-c", "exec uvicorn server.app:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
