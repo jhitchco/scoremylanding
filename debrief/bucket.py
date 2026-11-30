@@ -9,6 +9,7 @@ Logs name prefixes and counts only, never object contents.
 """
 
 import os
+import time
 
 ENV = ("BUCKET", "ENDPOINT", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
 
@@ -53,6 +54,18 @@ def list_keys(s3, bucket, prefix):
         token = page["NextContinuationToken"]
 
 
+def _retry(fn, *args, tries=5, wait=1.0, sleep=time.sleep):
+    """Call fn, retrying a few times: the Railway Bucket now and then cancels a single
+    GetObject ("RequestCanceled", about 1 in 100), which used to fail the whole run."""
+    for i in range(tries):
+        try:
+            return fn(*args)
+        except Exception:
+            if i == tries - 1:
+                raise
+            sleep(wait * (i + 1))
+
+
 def _local_files(src):
     out = {}
     for root, _dirs, files in os.walk(src):
@@ -72,7 +85,7 @@ def pull(s3, bucket, prefix, dest):
             continue
         path = os.path.join(dest, *rel.split("/"))
         os.makedirs(os.path.dirname(path) or dest, exist_ok=True)
-        s3.download_file(bucket, key, path)
+        _retry(s3.download_file, bucket, key, path)
         n += 1
     return n
 
@@ -91,7 +104,7 @@ def push(s3, bucket, src, prefix, delete=False, last=None):
         raise ValueError(f"refusing to mirror an empty folder onto {prefix!r}")
     order = sorted(k for k in files if k != last) + ([last] if last in files else [])
     for rel in order:
-        s3.upload_file(files[rel], bucket, prefix + rel)
+        _retry(s3.upload_file, files[rel], bucket, prefix + rel)
     deleted = 0
     if delete:
         stale = [k for k in list_keys(s3, bucket, prefix) if k[len(prefix):] not in files]
