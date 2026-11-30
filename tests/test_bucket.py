@@ -44,6 +44,12 @@ class FakeS3:
         for o in Delete["Objects"]:
             self.objects.pop(o["Key"], None)
 
+    def put_object(self, Bucket, Key, Body, ContentType=None):
+        self.objects[Key] = Body if isinstance(Body, bytes) else Body.encode()
+
+    def delete_object(self, Bucket, Key):
+        self.objects.pop(Key, None)
+
     def get_object(self, Bucket, Key):
         if Key not in self.objects:
             raise Missing()

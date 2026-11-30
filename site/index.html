@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Score my landing</title>
-<meta name="description" content="Stabilized-approach scores for every landing by every Cirrus SF50, from open ADS-B data. Aircraft are listed under pseudonyms.">
+<meta name="description" content="Stabilized-approach scores for every landing by every Cirrus SF50, from open ADS-B data. Aircraft are listed by tail number.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -43,7 +43,7 @@
   <div class="bw" id="bw"></div>
  </div>
  <div class="sec"><h2>Every aircraft</h2>
-  <p class="note">Each airplane appears under a pseudonym, a keyed hash of its transponder address. It stays the same from day to day, but it can't be turned back into a tail number. Ranked on the current owner's landings in the last 12 months, at the Vref above. Aircraft with fewer than 3 landings are listed but not ranked.</p>
+  <p class="note">Aircraft are listed by tail number, except those on the FAA LADD or PIA privacy lists, which appear under an anonymous ID. Ranked on the current owner's landings in the last 12 months, at the Vref above. Aircraft with fewer than 3 landings are listed but not ranked.</p>
   <div class="tbl"><table class="lb" id="lb"></table></div>
  </div>
  </div>
@@ -82,6 +82,11 @@
 
 <section id="report" hidden>
  <p><a href="./" class="back">All aircraft</a></p>
+ <form class="alerts" id="alerts" hidden autocomplete="on">
+  <label for="aem" id="alab">Sign up for alerts</label>
+  <div class="arow"><input id="aem" name="email" type="email" required maxlength="254" placeholder="you@example.com" autocomplete="email"><button id="ago" type="submit">Sign up for alerts</button></div>
+  <p class="note" id="amsg" role="status"></p>
+ </form>
  <div class="grid">
   <nav class="list" id="list" aria-label="Landings"></nav>
   <main class="card" id="card"></main>

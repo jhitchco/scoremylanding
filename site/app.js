@@ -289,7 +289,18 @@ async function showAircraft(q){
  $('ownlbl').textContent=D.ownerSince?`Include earlier owners (before ${fmtD({d:D.ownerSince})})`:'Include earlier owners';
  status(''); $('home').hidden=true; $('report').hidden=false;
  if(!D.landings.length){status(`<h2>${esc(D.tail||D.pid)}: no complete landings yet</h2>`);$('report').hidden=true;return}
- renderUn(); renderAll();
+ setupAlerts(); renderUn(); renderAll();
+}
+function setupAlerts(){
+ const f=$('alerts'), ok=!!(D.tail&&D.tail!==D.pid&&!D.restricted); f.hidden=!ok; if(!ok) return;
+ $('alab').textContent=`Get an email after each scored landing of ${D.tail}, usually the morning after the flight.`;
+ $('amsg').textContent=''; $('aem').value='';
+ f.onsubmit=async e=>{e.preventDefault(); const b=$('ago'); b.disabled=true; $('amsg').textContent='Sending…';
+  try{const r=await fetch('api/alerts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ac:D.pid,email:$('aem').value})});
+   const j=await r.json().catch(()=>({}));
+   $('amsg').textContent=r.ok?`Check your inbox: we sent a link to confirm alerts for ${D.tail}. Nothing is sent until you confirm.`:(j.detail||'Something went wrong; try again later.');
+  }catch(err){$('amsg').textContent='Something went wrong; try again later.'}
+  b.disabled=false}
 }
 function renderList(){
  const L=set(), el=$('list'); el.innerHTML=''; let m='';

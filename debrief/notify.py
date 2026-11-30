@@ -3,11 +3,12 @@
     SML_SUBSCRIBERS="N31SF=me@example.com" SMTP_USER=... SMTP_PASS=... \
         python -m debrief.notify --data data --cache .cache
 
-SML_SUBSCRIBERS: entries separated by ";" or newlines, each TAIL[:VREF]=EMAIL[,EMAIL].
+Subscribers come from two places: people who signed up on the site and confirmed
+(debrief/alerts.py, in the Bucket; each email has its own unsubscribe link), and the
+SML_SUBSCRIBERS variable, entries separated by ";" or newlines, each TAIL[:VREF]=EMAIL[,EMAIL].
     N31SF=jeremy@example.com            scored at the type's default Vref
     N31SF:84=jeremy@example.com         scored at Vref 84
-SMTP_HOST (default smtp.gmail.com), SMTP_PORT (465), SMTP_USER, SMTP_PASS (a Gmail app
-password works), SMTP_FROM (defaults to SMTP_USER), NOTIFY_TZ (default America/New_York).
+SMTP settings: see debrief/mail.py. NOTIFY_TZ (default America/New_York).
 
 Only flights from the last few days are sent, so reprocessing old days never mails anyone.
 What has been sent is tracked in state/notify.json.gz (with the private state in the Bucket).
@@ -17,14 +18,12 @@ Without SMTP settings it renders the emails to --out for a look and sends nothin
 import argparse
 import json
 import os
-import smtplib
 import subprocess
 import sys
 import tempfile
 import time
-from email.message import EmailMessage
 
-from . import aircraft, anon, owners
+from . import aircraft, alerts, anon, bucket, mail, owners
 from .collect import load_state
 from .fleet import fleet_registry
 
@@ -69,14 +68,15 @@ def render(payload):
     return json.loads(out)
 
 
-def send(msg_parts, to, cfg):
-    m = EmailMessage()
-    m["Subject"], m["From"], m["To"] = msg_parts["subject"], cfg["from"], ", ".join(to)
-    m.set_content(msg_parts["text"])
-    m.add_alternative(msg_parts["html"], subtype="html")
-    with smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=30) as s:
-        s.login(cfg["user"], cfg["pass"])
-        s.send_message(m)
+def site_subscribers(env=None):
+    """Confirmed signups from the site, as subscriber entries with their own sent-state key
+    and unsubscribe link. Empty when there is no Bucket (a local run)."""
+    if not bucket.configured(env):
+        return []
+    s3, name = bucket.client(env)
+    return [{"tail": a["tail"].upper(), "vref": None, "to": [a["email"]], "key": "sub:" + a["token"],
+             "unsub": f"{SITE.rstrip('/')}/api/alerts/unsubscribe?t={a['token']}"}
+            for a in alerts.subscriptions(s3, name)]
 
 
 def main(argv=None):
@@ -89,13 +89,15 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     subs = parse_subscribers(os.environ.get("SML_SUBSCRIBERS"))
+    try:
+        subs += site_subscribers()
+    except Exception as e:  # the variable's subscribers still get theirs
+        print(f"post-flight email: could not read site signups ({type(e).__name__})")
     if not subs:
         print("post-flight email: no subscribers")
         return 0
-    cfg = {"host": os.environ.get("SMTP_HOST") or "smtp.gmail.com", "port": int(os.environ.get("SMTP_PORT") or 465),
-           "user": os.environ.get("SMTP_USER"), "pass": os.environ.get("SMTP_PASS")}
-    cfg["from"] = os.environ.get("SMTP_FROM") or cfg["user"]
-    live = bool(cfg["user"] and cfg["pass"])
+    cfg = mail.config()
+    live = cfg["live"]
     key = anon.secret(a.data)
     now = a.now or time.time()
     tz = os.environ.get("NOTIFY_TZ") or "America/New_York"
@@ -116,17 +118,18 @@ def main(argv=None):
         if not rec:
             continue
         rec = owners.apply(rec, owners.load(key, a.data))
-        last = sent.get(tail, {}).get("last_t") or now - FIRST_LOOKBACK_S
+        skey = sub.get("key") or tail
+        last = sent.get(skey, {}).get("last_t") or now - FIRST_LOOKBACK_S
         ev = pending(rec, last, now)
         if not ev:
             continue
         cur = len(rec.get("owners", [])) - 1
         recent = [L for L in rec["landings"].values() if L.get("og") == cur and now - L["t"] < 365 * 86400]
         msg = render({"tail": rec.get("tail") or tail, "pid": pid, "vref": sub["vref"] or ac.get("default", 81), "tz": tz,
-                      "site": SITE, "events": ev, "recent": recent, "fleet": fleet})
+                      "site": SITE, "events": ev, "recent": recent, "fleet": fleet, "unsub": sub.get("unsub")})
         if live:
             try:
-                send(msg, sub["to"], cfg)
+                mail.send(msg, sub["to"], cfg, unsubscribe=sub.get("unsub"))
             except Exception as e:  # one bad address shouldn't stop the others
                 print(f"post-flight email: send failed ({type(e).__name__})")
                 continue
@@ -137,7 +140,7 @@ def main(argv=None):
                 f.write(msg["html"])
             print(f"post-flight email: SMTP not set; rendered {len(ev)} event(s) to {a.out}")
             continue
-        sent[tail] = {"last_t": max(e["t"] for e in ev), "at": int(now)}
+        sent[skey] = {"last_t": max(e["t"] for e in ev), "at": int(now)}
         n_mail += 1
     if live:
         anon.write_obj(sent_base, sent)

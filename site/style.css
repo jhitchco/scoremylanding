@@ -156,3 +156,12 @@ table.un tbody tr[data-id]:hover{background:var(--wash)}
 .tip a::after{content:" \2192"}
 .list .divider{font-size:13px;color:var(--mag);font-weight:600;padding:10px 12px 4px;border-top:2px dashed var(--mag);margin-top:6px}
 .key{display:inline-block;width:.9em;height:.35em;border-radius:2px;margin:0 .3em .15em .15em;vertical-align:middle}
+.alerts{margin:18px 0 0;padding:14px 16px;background:var(--panel);border:1px solid var(--rule);max-width:760px}
+.alerts label{display:block;font-weight:600;margin-bottom:8px}
+.alerts .arow{display:flex;gap:8px;flex-wrap:wrap}
+.alerts input{flex:1;min-width:220px;font:inherit;padding:8px 10px;border:2px solid var(--ink);background:var(--paper);color:var(--ink)}
+.alerts input:focus-visible,.alerts button:focus-visible{outline:2px solid var(--mag);outline-offset:2px}
+.alerts button{all:unset;cursor:pointer;font-weight:600;padding:9px 16px;background:var(--ink);color:var(--paper)}
+.alerts button[disabled]{opacity:.5;cursor:wait}
+.alerts .note{margin:8px 0 0}
+.alerts .note:empty{display:none}
