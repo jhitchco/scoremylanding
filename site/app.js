@@ -1,7 +1,7 @@
 // Score my landing: fleet leaderboard + per-aircraft debrief.
-// Data: data/fleet.json, data/ac/<pid>.json (public), data/ac/<pid>.bin and data/names.bin (owner-only, AES-GCM).
+// Data: data/fleet.json, data/index.json (tails, except LADD/PIA aircraft), data/ac/<pid>.json.
 // Server mode (Docker) also answers api/debrief/<tail> with full, non-anonymized data.
-let FLEET=null, NAMES=null, KEY=null, D=null, vref=81, sel=null, sortBy='score', sortDir=-1, trendWin=90;
+let FLEET=null, NAMES=null, D=null, vref=81, sel=null, sortBy='score', sortDir=-1, trendWin=90;
 const $=id=>document.getElementById(id);
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -14,36 +14,6 @@ const fmtM=l=>dateOf(l).toLocaleDateString('en-US',{month:'long',year:'numeric',
 const fmtT=l=>l.t?new Date(l.t*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZoneName:'short'}):null;
 const nameOf=pid=>NAMES&&NAMES[pid]?NAMES[pid]:null;
 async function getJSON(url){const r=await fetch(url,{cache:'no-cache'}); if(!r.ok) throw new Error(r.status); return r.json()}
-async function getText(url){const r=await fetch(url,{cache:'no-cache'}); if(!r.ok) throw new Error(r.status); return r.text()}
-
-// ---------------------------------------------------------------- owner unlock (WebCrypto)
-async function deriveKey(secret){
- const enc=new TextEncoder();
- const h=await crypto.subtle.importKey('raw',enc.encode(secret.trim()),{name:'HMAC',hash:'SHA-256'},false,['sign']);
- const raw=await crypto.subtle.sign('HMAC',h,enc.encode('enc'));
- return crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
-}
-async function unseal(text,key=KEY){
- const b=Uint8Array.from(atob(text.trim()),c=>c.charCodeAt(0));
- const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12));
- const s=new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'));
- return new Response(s).json();
-}
-async function unlock(secret,quiet){
- try{
-  const key=await deriveKey(secret);
-  const ok=await unseal(await getText('data/keycheck.bin'),key);
-  if(!ok||!ok.ok) throw new Error('bad');
-  KEY=key; NAMES=await unseal(await getText('data/names.bin'));
-  store.set('sml_secret',secret.trim()); lockUI(); return true;
- }catch(e){ if(!quiet) $('unlockmsg').textContent='That secret does not open this site.'; return false }
-}
-function lock(){KEY=null;NAMES=null;store.del('sml_secret');lockUI();route()}
-function lockUI(){
- $('lockbtn').textContent=KEY?'Lock':'Owner unlock';
- $('q').placeholder=KEY?'sf50-… or N31SF':'sf50-…';
- if(KEY){$('unlock').hidden=true}
-}
 
 // ---------------------------------------------------------------- home: leaderboard
 function vi(){return FLEET.vrefs.indexOf(vref)}
@@ -70,7 +40,7 @@ function renderHome(){
  const th=(k,l,cls='')=>`<th class="${cls}"><button class="sort" data-k="${k}" aria-sort="${sortBy===k?(sortDir<0?'descending':'ascending'):'none'}">${l}${sortBy===k?(sortDir<0?' ▾':' ▴'):''}</button></th>`;
  $('lb').innerHTML=`<thead><tr><th>Rank</th>${th('pid','Aircraft','l')}${th('n','Landings')}${th('score','Avg score')}${th('stab','Stable at 500 ft')}${th('trend','3-month trend')}${th('pattern','Pattern arrivals')}${th('last','Last landing')}</tr></thead><tbody>`+
   rows.map(r=>{const v=r.score==null?null:Math.round(r.score); const nm=nameOf(r.a.pid);
-   return `<tr data-pid="${r.a.pid}" tabindex="0"><td>${r.rank??'–'}</td><td class="l"><span class="pid">${r.a.pid}</span>${nm?` <b class="tail">${esc(nm)}</b>`:''}</td><td>${r.a.n}</td><td class="${v==null?'':v>=80?'c-Good':v>=65?'c-Fair':'c-Needs'}">${v??''}</td><td>${r.stab==null?'':Math.round(100*r.stab)+'%'}</td><td>${trendCell(r.trend)}</td><td>${r.a.pattern==null?'':r.a.pattern+'%'}</td><td>${r.a.last||''}</td></tr>`}).join('')+'</tbody>';
+   return `<tr data-pid="${r.a.pid}" tabindex="0"><td>${r.rank??'–'}</td><td class="l">${nm?`<b class="tail">${esc(nm)}</b>`:`<span class="pid">${r.a.pid}</span>`}</td><td>${r.a.n}</td><td class="${v==null?'':v>=80?'c-Good':v>=65?'c-Fair':'c-Needs'}">${v??''}</td><td>${r.stab==null?'':Math.round(100*r.stab)+'%'}</td><td>${trendCell(r.trend)}</td><td>${r.a.pattern==null?'':r.a.pattern+'%'}</td><td>${r.a.last||''}</td></tr>`}).join('')+'</tbody>';
  $('lb').querySelectorAll('button.sort').forEach(b=>b.onclick=()=>{const k=b.dataset.k; if(sortBy===k) sortDir=-sortDir; else {sortBy=k; sortDir=(k==='pid')?1:-1} renderHome()});
  $('lb').querySelectorAll('tr[data-pid]').forEach(tr=>{const go=()=>open(tr.dataset.pid); tr.onclick=go; tr.onkeydown=e=>{if(e.key==='Enter')go()}});
 }
@@ -141,7 +111,7 @@ function renderGa(){
  rows.sort((x,y)=>{const a=key(x),b=key(y);return (a<b?-1:a>b?1:0)*gaDir||(y.n-x.n)});
  const th=(k,l,cls='')=>`<th class="${cls}"><button class="sort" data-k="${k}" aria-sort="${gaSort===k?(gaDir<0?'descending':'ascending'):'none'}">${l}${gaSort===k?(gaDir<0?' ▾':' ▴'):''}</button></th>`;
  $('galb').innerHTML=`<thead><tr>${th('pid','Aircraft','l')}${th('n','Approaches')}${th('g','Go-arounds')}${th('rate','Rate')}${th('u','Unstable at 500 ft')}${th('went','Went around when unstable')}</tr></thead><tbody>`+
-  rows.map(r=>{const nm=nameOf(r.a.pid);return `<tr data-pid="${r.a.pid}" tabindex="0"><td class="l"><span class="pid">${r.a.pid}</span>${nm?` <b class="tail">${esc(nm)}</b>`:''}</td><td>${r.n}</td><td>${r.g}</td><td>${pct(r.rate)}</td><td>${r.u}</td><td>${r.went==null?'<span class="dim">none unstable</span>':pct(r.went)}</td></tr>`}).join('')+'</tbody>';
+  rows.map(r=>{const nm=nameOf(r.a.pid);return `<tr data-pid="${r.a.pid}" tabindex="0"><td class="l">${nm?`<b class="tail">${esc(nm)}</b>`:`<span class="pid">${r.a.pid}</span>`}</td><td>${r.n}</td><td>${r.g}</td><td>${pct(r.rate)}</td><td>${r.u}</td><td>${r.went==null?'<span class="dim">none unstable</span>':pct(r.went)}</td></tr>`}).join('')+'</tbody>';
  $('galb').querySelectorAll('button.sort').forEach(b=>b.onclick=()=>{const k=b.dataset.k; if(gaSort===k) gaDir=-gaDir; else {gaSort=k; gaDir=k==='pid'?1:-1} renderGa()});
  $('galb').querySelectorAll('tr[data-pid]').forEach(tr=>{const go=()=>open(tr.dataset.pid); tr.onclick=go; tr.onkeydown=e=>{if(e.key==='Enter')go()}});
  const C=G.cats, c=k=>(C[k]||0).toLocaleString();
@@ -227,7 +197,7 @@ function renderBestWorst(){
 
 // ---------------------------------------------------------------- dot strip with hover card
 // items: [{pid, v, n}] average score per aircraft. Hover or tap a dot for the tail (when
-// unlocked) and a link to the airplane; clicking a dot opens it.
+// shown) and a link to the airplane; clicking a dot opens it.
 function dotStrip(box,items,opt={}){
  const W=opt.w||900,mL=24,mR=24,step=7,r=3.4,vals=items.map(a=>a.v).concat(opt.mark!=null?[opt.mark]:[]);
  const lo=Math.min(40,...vals)-2,hi=100,sx=v=>mL+(v-lo)/(hi-lo)*(W-mL-mR);
@@ -292,14 +262,7 @@ function set(){const all=$('own').checked; return D.landings.filter(l=>all||l.og
 function label(l){return l.apt?`${l.apt} ${l.rwy}`:'Airport withheld'}
 async function loadAircraft(pid){
  const doc=await getJSON(`data/ac/${encodeURIComponent(pid)}.json`);
- if(KEY){try{const p=await unseal(await getText(`data/ac/${encodeURIComponent(pid)}.bin`)); mergePrivate(doc,p)}catch(e){}}
  return doc;
-}
-function mergePrivate(doc,p){
- doc.tail=p.tail; doc.ownerSinceExact=p.owner_since||null;
- for(const l of doc.landings){const x=p.landings[l.id]; if(x) Object.assign(l,x)}
- const pg=p.go_arounds; if(pg&&!Array.isArray(pg)) for(const g of doc.go_arounds||[]){const x=pg[g.id]; if(x) Object.assign(g,x)}
- doc.unscored=p.unscored.slice().sort((a,b)=>a.t-b.t).map(u=>Object.assign({d:new Date(u.t*1000).toISOString().slice(0,10)},u));
 }
 function fromApi(r){ // server mode: full data for a tail
  const owners=r.meta.owners||[];
@@ -317,7 +280,7 @@ async function showAircraft(q){
  try{doc=await loadAircraft(pid)}catch(e){
   try{doc=fromApi(await getJSON(`api/debrief/${encodeURIComponent(q)}`))}catch(e2){}
  }
- if(!doc){status(`<h2>No aircraft called ${esc(q)}</h2><p>Search by the aircraft's ID (like <span class="pid">sf50-1a2b3c4d</span>)${KEY?' or its tail number':''}, or pick one from <a href="./">the list</a>.</p>`);return}
+ if(!doc){status(`<h2>No aircraft called ${esc(q)}</h2><p>Search by tail number or the aircraft's ID (like <span class="pid">sf50-1a2b3c4d</span>) or its tail number, or pick one from <a href="./">the list</a>.</p>`);return}
  D=doc; const L0=set(); sel=L0.length?L0[0].id:(D.landings.length?D.landings[D.landings.length-1].id:null);
  const want=new URLSearchParams(location.search).get('l'); if(want&&D.landings.find(x=>x.id===want)){ if(!L0.find(x=>x.id===want)) $('own').checked=true; sel=want }
  const firstCur=D.landings.find(l=>l.og===D.current_owner);
@@ -338,7 +301,7 @@ function renderList(){
   b.innerHTML=`<b>${esc(label(l))}</b><span class="sc ${vc(s.verdict)}">${s.score}</span><span class="meta">${fmtD(l)}, ${l.align>=3?'straight-in':'pattern'}${l.og!==D.current_owner?', prior owner':''}${l.lowcov?', partial':''}</span><span class="vd ${vc(s.verdict)}">${s.verdict}</span>`;
   b.onclick=()=>{sel=l.id;renderAll()};el.appendChild(b)}
  const sc=L.map(l=>scoreLanding(l,vref)); const st=sc.filter(s=>s.stable).length;
- $('title').firstChild.textContent=D.tail&&KEY?`${D.tail}`:D.pid;
+ $('title').firstChild.textContent=D.tail||D.pid;
  $('sum').textContent=`${D.tail&&D.tail!==D.pid?D.pid+'. ':''}${D.restricted?'Owner requested limited tracking (LADD/PIA), so airports are withheld. ':''}${L.length} landing${L.length===1?'':'s'} scored, ${st} stable at 500 ft, average score ${L.length?Math.round(sc.reduce((a,s)=>a+s.score,0)/L.length):'–'}.`;
 }
 
@@ -448,7 +411,7 @@ function renderFleet(){
   <div id="fleetplot"></div></div>
   <p class="note">Current owner's landings in the last 12 months, everyone scored at the same Vref (set above), so weight differences are not accounted for.</p>`;
  const i=vi(), others=FLEET.aircraft.filter(a=>a.n>=3&&a.pid!==D.pid&&a.s).map(a=>({pid:a.pid,v:a.s[i],n:a.n}));
- dotStrip($('fleetplot'),others,{w:760,color:'--ink2',mark:Math.round(F.me.avg*10)/10,markLabel:`${D.tail&&KEY?D.tail:D.pid} ${Math.round(F.me.avg)}`,label:`Average score for each aircraft in the fleet, with this one marked at ${Math.round(F.me.avg)}`});
+ dotStrip($('fleetplot'),others,{w:760,color:'--ink2',mark:Math.round(F.me.avg*10)/10,markLabel:`${D.tail||D.pid} ${Math.round(F.me.avg)}`,label:`Average score for each aircraft in the fleet, with this one marked at ${Math.round(F.me.avg)}`});
 }
 function renderTrend(){
  const wins=[[30,'1 month'],[90,'3 months'],[180,'6 months'],[365,'12 months']];
@@ -505,7 +468,7 @@ function renderMethod(){
  const m=FLEET?FLEET.meta:null;
  $('method').innerHTML=`
  <p>Tracks: <a href="https://adsb.lol">adsb.lol</a> open data, licensed <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>, read one full day at a time and filtered to US-registered ${m?esc(m.type):'aircraft'} from the FAA registry. The scored data on this site is shared under the same license. Surface weather: Iowa Environmental Mesonet METAR archive. Winds aloft: Open-Meteo model data when available. Runways: OurAirports, with a lateral correction where many crossings show a database threshold is off.</p>
- <p>Privacy: aircraft are listed under a keyed pseudonym, not a tail number. Exact times and raw weather reports are not published. For aircraft whose owners asked for limited tracking (FAA LADD or PIA), airports and runways are withheld too.</p>
+ <p>Privacy: aircraft are listed by tail number, except those whose owners asked for limited tracking (FAA LADD or PIA), which appear under an anonymous ID with airports and runways withheld. Exact times, owner names and raw weather reports are not published.</p>
  <p>Airspeed is estimated: groundspeed minus the wind vector, converted to indicated with density. Expect about ±5 kt. ADS-B carries no flap, gear, power or indicated airspeed. Heights come from GPS altitude in 25 ft steps, referenced to the airplane's own touchdown height. Arrivals where coverage stops before touchdown get gate scores but no touchdown score.</p>
  <p>Stable at 500 ft means all four: track within 10° and 300 ft of centerline, path within 1.0° of 3°, sink no more than 1,000 fpm, speed from Vref−5 to target+20. Target is Vref plus half the gust factor. Unstable landings are capped at 69. Points: 500 ft gate 40, 1,000 ft gate 15, final setup 5, threshold 15, touchdown and float 20, rollout margin 5.</p>
  ${m?`<p>Default Vref for the ${esc(m.type)} is ${m.vref.default} KIAS (range ${m.vref.vref[0]} to ${m.vref.vref[1]}${m.vref.weights?`, ${m.vref.weights[0].toLocaleString()} to ${m.vref.weights[1].toLocaleString()} lb`:''}). Data updated ${new Date(m.generated*1000).toLocaleString()}.</p>`:''}`;
@@ -525,14 +488,13 @@ async function init(){
  try{FLEET=await getJSON('data/fleet.json')}catch(e){FLEET=null}
  if(FLEET){const v=FLEET.meta.vref; vref=+(store.get('sml_vref')||v.default); if(!FLEET.vrefs.includes(vref)) vref=v.default;
   Object.assign($('vref'),{min:v.vref[0],max:v.vref[1],value:vref})}
- const sec=store.get('sml_secret'); if(sec) await unlock(sec,true);
+ try{const ix=await getJSON('data/index.json'); NAMES=Object.fromEntries(ix.aircraft.filter(a=>a.tail).map(a=>[a.pid,a.tail]))}catch(e){NAMES=null}
+ store.del('sml_secret'); // left over from the owner unlock, which is gone
  renderMethod(); await route();
 }
 $('vref').oninput=e=>{vref=+e.target.value;store.set('sml_vref',vref);renderAll()};
 $('own').onchange=()=>{const L=set();if(!L.find(l=>l.id===sel))sel=L[0]&&L[0].id;renderAll()};
 $('search').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim(); if(q) open(q)};
-$('lockbtn').onclick=()=>{if(KEY) lock(); else {$('unlock').hidden=!$('unlock').hidden; if(!$('unlock').hidden) $('secret').focus()}};
-$('unlock').onsubmit=async e=>{e.preventDefault(); $('unlockmsg').textContent=''; if(await unlock($('secret').value)){$('secret').value=''; await route()}};
 window.onpopstate=()=>route();
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab,true));
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>renderAll());

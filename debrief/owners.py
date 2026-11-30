@@ -1,14 +1,15 @@
 """Owner-change dates: where one pilot's landings stop counting and the next one's start.
 
-    SML_SECRET=... python -m debrief.owners set N31SF 2026-05-01
-    SML_SECRET=... python -m debrief.owners clear N31SF
-    SML_SECRET=... python -m debrief.owners list
+    python -m debrief.owners --data data set N31SF 2026-05-01
+    python -m debrief.owners --data data clear N31SF
+    python -m debrief.owners --data data list
 
 ADS-B owner fields lag real sales by months, so an owner can set the date directly.
 Landings before the date count as an earlier owner: left out of the leaderboard, the
 trend and the fleet comparison unless "Include earlier owners" is ticked.
-The dates are kept encrypted in owner_since.bin, since a tail plus a date identifies
-an airplane.
+The dates live with the private state (data/meta/owner_since.json.gz, in the Bucket);
+the old encrypted owner_since.bin in the repo is read only by the one-time migration.
+On Railway: railway run --service collector, after pulling state/ from the Bucket.
 """
 
 import argparse
@@ -20,23 +21,23 @@ import sys
 from . import anon
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PATH = os.path.join(ROOT, "owner_since.bin")
+LEGACY = os.path.join(ROOT, "owner_since.bin")  # pre-SML-8, encrypted, in the repo
 
 
-def load(key, path=PATH):
-    if not os.path.exists(path):
-        return {}
+def _base(data_dir):
+    return os.path.join(data_dir, "meta", "owner_since")
+
+
+def load(key, data_dir="data"):
     try:
-        with open(path) as f:
-            return anon.unseal(key, f.read())
-    except Exception:  # sealed with another secret (local tests); ignore rather than fail a publish
-        print("owner dates: could not open owner_since.bin with this secret; ignoring it")
+        return anon.read_obj(key, _base(data_dir)) or {}
+    except Exception:  # unreadable; never fail a publish over owner dates
+        print("owner dates: could not read them; ignoring")
         return {}
 
 
-def save(key, data, path=PATH):
-    with open(path, "w") as f:
-        f.write(anon.seal(key, data))
+def save(data, data_dir="data"):
+    anon.write_obj(_base(data_dir), data)
 
 
 def _day(t):
@@ -58,12 +59,12 @@ def apply(rec, overrides):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="debrief.owners")
+    ap.add_argument("--data", default="data")
     ap.add_argument("cmd", choices=["set", "clear", "list"])
     ap.add_argument("tail", nargs="?")
     ap.add_argument("date", nargs="?", help="YYYY-MM-DD, first day of the new owner")
     a = ap.parse_args(argv)
-    key = anon.secret()
-    data = load(key)
+    data = load(None, a.data)
     if a.cmd == "list":
         for t, d in sorted(data.items()):
             print(t, d)
@@ -76,7 +77,7 @@ def main(argv=None):
         data[tail] = a.date
     else:
         data.pop(tail, None)
-    save(key, data)
+    save(data, a.data)
     print(f"{len(data)} owner date(s) saved")
     return 0
 

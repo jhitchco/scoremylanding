@@ -1,6 +1,6 @@
 """Post-flight email: after each collect run, send subscribers their new landings and go-arounds.
 
-    SML_SECRET=... SML_SUBSCRIBERS="N31SF=me@example.com" SMTP_USER=... SMTP_PASS=... \
+    SML_SUBSCRIBERS="N31SF=me@example.com" SMTP_USER=... SMTP_PASS=... \
         python -m debrief.notify --data data --cache .cache
 
 SML_SUBSCRIBERS: entries separated by ";" or newlines, each TAIL[:VREF]=EMAIL[,EMAIL].
@@ -10,7 +10,7 @@ SMTP_HOST (default smtp.gmail.com), SMTP_PORT (465), SMTP_USER, SMTP_PASS (a Gma
 password works), SMTP_FROM (defaults to SMTP_USER), NOTIFY_TZ (default America/New_York).
 
 Only flights from the last few days are sent, so reprocessing old days never mails anyone.
-What has been sent is tracked in state/notify.bin (encrypted, on the data branch).
+What has been sent is tracked in state/notify.json.gz (with the private state in the Bucket).
 Without SMTP settings it renders the emails to --out for a look and sends nothing.
 """
 
@@ -25,12 +25,12 @@ import time
 from email.message import EmailMessage
 
 from . import aircraft, anon, owners
-from .collect import load_state, _open, _seal
+from .collect import load_state
 from .fleet import fleet_registry
 
 RECENT_S = 4 * 86400          # never mail anything older than this
 FIRST_LOOKBACK_S = 36 * 3600  # a new subscriber gets the last day and a half
-SITE = "https://jhitchco.github.io/scoremylanding/"
+SITE = os.environ.get("SML_SITE_URL") or "https://scoremylanding.up.railway.app/"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -96,15 +96,12 @@ def main(argv=None):
            "user": os.environ.get("SMTP_USER"), "pass": os.environ.get("SMTP_PASS")}
     cfg["from"] = os.environ.get("SMTP_FROM") or cfg["user"]
     live = bool(cfg["user"] and cfg["pass"])
-    key = anon.secret()
+    key = anon.secret(a.data)
     now = a.now or time.time()
     tz = os.environ.get("NOTIFY_TZ") or "America/New_York"
     by_tail = {t.upper(): h for h, t in fleet_registry(a.cache, a.type).items()}
-    sent_path = os.path.join(a.data, "state", "notify.bin")
-    sent = {}
-    if os.path.exists(sent_path):
-        with open(sent_path) as f:
-            sent = _open(key, f.read())
+    sent_base = os.path.join(a.data, "state", "notify")
+    sent = anon.read_obj(key, sent_base) or {}
     ac = aircraft.info(a.type.upper())
     fleet = os.path.join(a.data, "public", "fleet.json")
     n_mail = 0
@@ -118,7 +115,7 @@ def main(argv=None):
         rec = load_state(key, a.data, pid)
         if not rec:
             continue
-        rec = owners.apply(rec, owners.load(key))
+        rec = owners.apply(rec, owners.load(key, a.data))
         last = sent.get(tail, {}).get("last_t") or now - FIRST_LOOKBACK_S
         ev = pending(rec, last, now)
         if not ev:
@@ -143,9 +140,7 @@ def main(argv=None):
         sent[tail] = {"last_t": max(e["t"] for e in ev), "at": int(now)}
         n_mail += 1
     if live:
-        os.makedirs(os.path.dirname(sent_path), exist_ok=True)
-        with open(sent_path, "w") as f:
-            f.write(_seal(key, sent))
+        anon.write_obj(sent_base, sent)
     return 0
 
 
