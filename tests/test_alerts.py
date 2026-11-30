@@ -35,7 +35,7 @@ class Store(unittest.TestCase):
         self.assertEqual(alerts.confirm(self.s3, "b", t, now=3000)["tail"], "N623EB")  # twice is fine
         self.assertEqual([s["token"] for s in alerts.subscriptions(self.s3, "b")], [t])
         self.assertIsNone(alerts.signup(self.s3, "b", "N623EB", "sf50-1", "a@x.com"))  # already on
-        self.assertEqual(alerts.unsubscribe(self.s3, "b", t), "N623EB")
+        self.assertEqual(alerts.unsubscribe(self.s3, "b", t)["tail"], "N623EB")
         self.assertEqual(alerts.subscriptions(self.s3, "b"), [])
         self.assertIsNone(alerts.unsubscribe(self.s3, "b", t))
 
@@ -111,6 +111,30 @@ class Server(unittest.TestCase):
         for i in range(srv.EMAIL_LIMIT):
             self.post("N623EB", "same@x.com", ip=f"10.0.0.{i}")
         self.assertEqual(self.status("N623EB", "same@x.com", ip="10.0.0.99"), 429)
+
+    def test_owner_hears_about_confirm_and_unsubscribe_once(self):
+        with mock.patch.dict(os.environ, {"SML_OWNER_EMAIL": "owner@x.com"}):
+            self.post("N623EB", "a@x.com")
+            token = self.sent[0][0]["text"].split("?t=")[1].split()[0]
+            srv.alerts_confirm(token)
+            srv.alerts_confirm(token)  # a second click sends nothing new
+            srv.alerts_unsubscribe(token)
+            srv.alerts_unsubscribe(token)
+        owner = [(p["subject"], p["text"]) for p, to in self.sent if to == ["owner@x.com"]]
+        self.assertEqual(len(owner), 2)
+        self.assertIn("a@x.com signed up for N623EB", owner[0][0])
+        self.assertIn("signups now: 1", owner[0][1])
+        self.assertIn("unsubscribed from N623EB", owner[1][0])
+        self.assertIn("signups now: 0", owner[1][1])
+
+    def test_no_owner_email_without_the_variable_or_for_a_pending_signup(self):
+        with mock.patch.dict(os.environ, {"SML_OWNER_EMAIL": ""}):
+            self.post("N623EB", "a@x.com")
+            srv.alerts_confirm(self.sent[0][0]["text"].split("?t=")[1].split()[0])
+        with mock.patch.dict(os.environ, {"SML_OWNER_EMAIL": "owner@x.com"}):
+            self.post("N623EB", "b@x.com")
+            srv.alerts_unsubscribe(self.sent[-1][0]["text"].split("?t=")[1].split()[0])  # never confirmed
+        self.assertFalse(any(to == ["owner@x.com"] for _, to in self.sent))
 
     def test_unknown_links(self):
         self.assertEqual(srv.alerts_confirm("nope").status_code, 404)

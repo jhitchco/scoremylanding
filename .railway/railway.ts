@@ -39,6 +39,8 @@ export default defineRailway(() => {
       SMTP_PASS: preserve(),
       SMTP_HOST: preserve(),
       SMTP_FROM: preserve(),
+      // Who gets the "someone signed up / unsubscribed" email (SML-13).
+      SML_OWNER_EMAIL: preserve(),
     },
   });
 

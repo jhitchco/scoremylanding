@@ -151,6 +151,8 @@ def alerts_confirm(t: str = ""):
     sub = alerts.confirm(s3, name, t)
     if not sub:
         return _page("Link expired", 'This confirmation link is no longer valid. Sign up again on <a href="/">the site</a>.', 404)
+    if sub.get("new"):
+        _tell_owner("signup", sub, s3, name)
     tail = html.escape(sub["tail"])
     return _page(f"Alerts on for {sub['tail']}",
                  f"You'll get an email after each scored landing of {tail}, usually the morning after the flight. "
@@ -162,11 +164,27 @@ def alerts_unsubscribe(t: str = ""):
     if not bucket.configured():
         raise HTTPException(503, "Alerts aren't available right now")
     s3, name = _bucket()
-    tail = alerts.unsubscribe(s3, name, t)
-    if not tail:
+    sub = alerts.unsubscribe(s3, name, t)
+    if not sub:
         return _page("Already unsubscribed", 'There is no alert for this link. <a href="/">Back to the site</a>.')
-    return _page("Unsubscribed", f'No more landing alerts for {html.escape(tail)} will go to this address. '
+    if sub.get("confirmed"):
+        _tell_owner("unsubscribe", sub, s3, name)
+    return _page("Unsubscribed", f'No more landing alerts for {html.escape(sub["tail"])} will go to this address. '
                                  f'<a href="/">Back to the site</a>.')
+
+
+def _tell_owner(event, sub, s3, name):
+    """Email SML_OWNER_EMAIL that someone confirmed or stopped alerts. Best effort: the
+    subscriber's page never fails because of it, and the log never names the address."""
+    owner = (os.environ.get("SML_OWNER_EMAIL") or "").strip()
+    cfg = mail.config()
+    if not (owner and cfg["live"]):
+        return
+    try:
+        total = len(alerts.subscriptions(s3, name))
+        mail.send(alerts.owner_notice(event, sub, total, SITE_URL), [owner], cfg)
+    except Exception as e:
+        log.warning("alerts: owner notice failed (%s)", type(e).__name__)
 
 
 def tracked_tails():
