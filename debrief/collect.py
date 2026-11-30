@@ -77,13 +77,27 @@ def save_state(key, data_dir, pid, rec):
 
 # --------------------------------------------------------------------------- collection
 
-def _priority_days(path, done):
-    """Days listed in priority_days.txt not yet processed under this ANALYSIS_VERSION, oldest first."""
-    try:
-        with open(path) as f:
-            days = {l.split("#")[0].strip() for l in f}
-    except FileNotFoundError:
-        return []
+def _priority_list(path, env=None):
+    """Days to put first: the SML_PRIORITY_DAYS variable (days separated by commas, spaces
+    or newlines; # starts a comment), else the file at path if there is one. The variable
+    keeps the list out of the public repo; the file is for local runs."""
+    env = os.environ if env is None else env
+    text = env.get("SML_PRIORITY_DAYS")
+    if text is None:
+        try:
+            with open(path) as f:
+                text = f.read()
+        except FileNotFoundError:
+            return set()
+    days = set()
+    for line in text.splitlines():
+        days.update(t for t in line.split("#")[0].replace(",", " ").split() if t)
+    return days
+
+
+def _priority_days(path, done, env=None):
+    """Priority days not yet processed under this ANALYSIS_VERSION, oldest first."""
+    days = _priority_list(path, env)
     out = []
     for d in sorted(x for x in days if x):
         try:
