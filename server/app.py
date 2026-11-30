@@ -6,6 +6,8 @@
 - GET /api/debrief/{tail}   score any tail on demand (cached DEBRIEF_CACHE_HOURS)
 - GET /data/...             precomputed results for the tracked tails and the fleet benchmark
 - GET /api/health           status, including the last refresh
+- POST /api/alerts          sign up for landing alerts (double opt-in, debrief/alerts.py)
+- GET /api/alerts/confirm   confirm a signup; GET or POST /api/alerts/unsubscribe removes one
 
 A background thread rescores the tails in DEBRIEF_TAILS (or tails.txt) every
 DEBRIEF_REFRESH_HOURS, and rebuilds the fleet benchmark every DEBRIEF_FLEET_DAYS.
@@ -21,15 +23,18 @@ import json
 import logging
 import os
 import shutil
+import html
 import threading
 import time
+from collections import defaultdict, deque
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
 from fastapi.staticfiles import StaticFiles
 
-from debrief import bucket, nnumber
+from debrief import alerts, bucket, mail, nnumber
 from debrief import fleet as fleet_mod
 from debrief.__main__ import main as score_tails
 from debrief.pipeline import run
@@ -49,6 +54,9 @@ LOOKUP = os.environ.get("SML_LOOKUP", "1") != "0"
 PUBLIC_PREFIX = os.environ.get("SML_PUBLIC_PREFIX", "public/")
 SYNC_MINUTES = float(os.environ.get("SML_SYNC_MINUTES", "10"))
 MARKER = "publish.json"
+SITE_URL = (os.environ.get("SML_SITE_URL") or "https://scoremylanding.up.railway.app/").rstrip("/") + "/"
+# Signup limits, per client address and per email address, over the last hour / day.
+IP_LIMIT, EMAIL_LIMIT = 5, 3
 
 log = logging.getLogger("debrief")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -56,6 +64,109 @@ app = FastAPI(title="Approach debrief")
 _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
 _status = {"last_refresh": None, "last_fleet": None, "refreshing": False, "last_sync": None, "published": None}
+
+
+_hits: dict[str, deque] = defaultdict(deque)
+_store = {}
+
+
+def _limited(key, limit, window, now=None):
+    """True once key has been seen limit times in the last window seconds (and records this one)."""
+    now = time.time() if now is None else now
+    q = _hits[key]
+    while q and now - q[0] > window:
+        q.popleft()
+    if len(q) >= limit:
+        return True
+    q.append(now)
+    return False
+
+
+def _bucket():
+    if "s3" not in _store:
+        _store["s3"] = bucket.client()
+    return _store["s3"]
+
+
+def _aircraft(ac):
+    """The published index entry for a tail or id, if it may have alerts (has a public tail)."""
+    try:
+        idx = json.loads((OUT_DIR / "index.json").read_text())
+    except (OSError, ValueError):
+        return None
+    ac = (ac or "").strip().upper()
+    for e in idx.get("aircraft", []):
+        if e.get("tail") and not e.get("restricted") and ac in (e["tail"].upper(), e["pid"].upper()):
+            return e
+    return None
+
+
+class Signup(BaseModel):
+    ac: str
+    email: str
+
+
+def _page(title, body, status=200):
+    t = html.escape(title)
+    return HTMLResponse(f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+                        f'content="width=device-width,initial-scale=1"><title>{t}</title><link rel="stylesheet" '
+                        f'href="/style.css"></head><body><div class="wrap"><header><h1><a href="/">Score my landing</a></h1>'
+                        f'</header><section class="sec first"><h2>{t}</h2><p>{body}</p></section></div></body></html>',
+                        status_code=status)
+
+
+@app.post("/api/alerts")
+def alerts_signup(req: Signup, request: Request):
+    """Store a pending signup and email the confirmation link. The answer is the same
+    whether or not the address was already signed up, so it reveals nothing."""
+    cfg = mail.config()
+    if not (cfg["live"] and bucket.configured()):
+        raise HTTPException(503, "Alerts aren't available right now")
+    email = alerts.clean_email(req.email)
+    if not email:
+        raise HTTPException(400, "That doesn't look like an email address")
+    ac = _aircraft(req.ac)
+    if not ac:
+        raise HTTPException(404, "Alerts aren't available for this aircraft")
+    ip = request.client.host if request.client else "?"
+    if _limited("ip:" + ip, IP_LIMIT, 3600) or _limited("em:" + email, EMAIL_LIMIT, 86400):
+        raise HTTPException(429, "Too many signups; try again later")
+    s3, name = _bucket()
+    token = alerts.signup(s3, name, ac["tail"], ac["pid"], email)
+    if token:
+        link = f"{SITE_URL}api/alerts/confirm?t={token}"
+        try:
+            mail.send(alerts.confirm_email(ac["tail"], link, SITE_URL), [email], cfg)
+        except Exception as e:
+            log.warning("alerts: confirmation email failed (%s)", type(e).__name__)
+            raise HTTPException(502, "Couldn't send the confirmation email; try again later")
+    return {"ok": True, "tail": ac["tail"]}
+
+
+@app.get("/api/alerts/confirm")
+def alerts_confirm(t: str = ""):
+    if not bucket.configured():
+        raise HTTPException(503, "Alerts aren't available right now")
+    s3, name = _bucket()
+    sub = alerts.confirm(s3, name, t)
+    if not sub:
+        return _page("Link expired", 'This confirmation link is no longer valid. Sign up again on <a href="/">the site</a>.', 404)
+    tail = html.escape(sub["tail"])
+    return _page(f"Alerts on for {sub['tail']}",
+                 f"You'll get an email after each scored landing of {tail}, usually the morning after the flight. "
+                 f'Every email has an unsubscribe link. <a href="/?ac={tail}">Open {tail}</a>.')
+
+
+@app.api_route("/api/alerts/unsubscribe", methods=["GET", "POST"])
+def alerts_unsubscribe(t: str = ""):
+    if not bucket.configured():
+        raise HTTPException(503, "Alerts aren't available right now")
+    s3, name = _bucket()
+    tail = alerts.unsubscribe(s3, name, t)
+    if not tail:
+        return _page("Already unsubscribed", 'There is no alert for this link. <a href="/">Back to the site</a>.')
+    return _page("Unsubscribed", f'No more landing alerts for {html.escape(tail)} will go to this address. '
+                                 f'<a href="/">Back to the site</a>.')
 
 
 def tracked_tails():

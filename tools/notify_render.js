@@ -6,7 +6,7 @@ const fs = require('fs');
 const {scoreLanding, closeCall, whyLine, fleetCompare, trendOf, dayOf, gaCategory, GA_CATS} = require('../site/score.js');
 
 const inp = JSON.parse(fs.readFileSync(process.argv[2]));
-const {tail, pid, vref, tz, site} = inp;
+const {tail, pid, vref, tz, site, unsub} = inp;
 let fleet = null;
 try { fleet = JSON.parse(fs.readFileSync(inp.fleet)); } catch (e) { /* no comparison then */ }
 
@@ -81,7 +81,9 @@ const html = `<!doctype html><html><body style="margin:0;background:#F5F7F6;font
 <div style="font-size:26px;font-weight:700;color:#17212C;margin-top:2px">${esc(tail)}</div>
 <table width="100%" cellpadding="0" cellspacing="0">${blocks.join('')}</table>
 ${summary.length ? `<p style="margin:16px 0 0;font-size:14px;color:#17212C">${summary.map(esc).join('<br>')}</p>` : ''}
-<p style="margin:16px 0 0;font-size:12px;color:#4B5866">Scored at Vref ${vref} from open ADS-B data, the morning after the flight. Speeds are estimated from groundspeed and wind, about ±5 kt. Use Owner unlock on the site to see airports and times.</p>
+<p style="margin:16px 0 0;font-size:12px;color:#4B5866">Scored at Vref ${vref} from open ADS-B data, the morning after the flight. Speeds are estimated from groundspeed and wind, about ±5 kt.${unsub ? ` <a href="${esc(unsub)}" style="color:#4B5866">Unsubscribe from ${esc(tail)} alerts</a>.` : ''}</p>
 </td></tr></table></td></tr></table></body></html>`;
-const text = `${tail}\n\n${lines.join('\n\n')}\n\n${summary.join('\n')}\n\nScored at Vref ${vref} from open ADS-B data. Speeds are estimated, about ±5 kt.`;
+const text = `${tail}\n\n${lines.join('\n\n')}\n\n${summary.join('\n')}\n\nScored at Vref ${vref} from open ADS-B data. Speeds are estimated, about ±5 kt.${unsub ? `
+
+Unsubscribe: ${unsub}` : ''}`;
 process.stdout.write(JSON.stringify({subject, html, text}));

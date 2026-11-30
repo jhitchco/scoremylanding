@@ -33,7 +33,12 @@ export default defineRailway(() => {
       REGION: ref(store, "REGION"),
       ACCESS_KEY_ID: ref(store, "ACCESS_KEY_ID"),
       SECRET_ACCESS_KEY: ref(store, "SECRET_ACCESS_KEY"),
-      // The web service never needs SML_SECRET: owner unlock decrypts in the browser.
+      // Alert signups (SML-11): the confirmation email goes out from the web service.
+      SML_SITE_URL: "https://scoremylanding.up.railway.app/",
+      SMTP_USER: preserve(),
+      SMTP_PASS: preserve(),
+      SMTP_HOST: preserve(),
+      SMTP_FROM: preserve(),
     },
   });
 
