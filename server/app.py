@@ -22,6 +22,7 @@ every SML_SYNC_MINUTES, and only when the publish.json marker changes.
 import json
 import logging
 import os
+import re
 import shutil
 import html
 import threading
@@ -309,6 +310,19 @@ def _start():
         threading.Thread(target=_refresh_loop, daemon=True, name="refresh").start()
     if bucket.configured():
         threading.Thread(target=_sync_loop, daemon=True, name="sync").start()
+
+
+# Landing permalinks (SML-14): /N31SF, /N31SF/2026-11-28/KCHA-20, /sf50-1a2b3c4d/2026-11-28/1
+# all serve the page itself; site/app.js reads the path.
+PERMALINK = re.compile(r"^/(N[0-9A-Z]{1,5}|[a-z0-9]+-[0-9a-f]{8})(/\d{4}-\d{2}-\d{2}(/[A-Z0-9-]{1,24}(/[A-Z0-9-]{1,8})?)?)?/?$",
+                       re.IGNORECASE)
+
+
+@app.middleware("http")
+async def _permalinks(request: Request, call_next):
+    if request.method in ("GET", "HEAD") and PERMALINK.match(request.url.path):
+        request.scope["path"] = "/"
+    return await call_next(request)
 
 
 # Precomputed results first, then the page itself, so /api and /data win over the static site.

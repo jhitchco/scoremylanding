@@ -51,7 +51,7 @@ function bwList(title,cls,items,showAc){
 }
 function wireBw(box){box.querySelectorAll('.bwrow').forEach(b=>b.onclick=()=>{
  if(D&&b.dataset.pid===D.pid){goTo(b.dataset.id);return}
- history.pushState(null,'',`?ac=${encodeURIComponent(b.dataset.pid)}&l=${encodeURIComponent(b.dataset.id)}`); route().then(()=>window.scrollTo(0,0))})}
+ history.pushState(null,'',`${acPath(nameOf(b.dataset.pid)||b.dataset.pid)}?l=${encodeURIComponent(b.dataset.id)}`); route().then(()=>window.scrollTo(0,0))})}
 let bwWin=30, homeTab='board', gaSort='g', gaDir=-1, rwSort='cc', rwDir=-1, rwLen='all';
 function setTab(t,push){homeTab=t;
  document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));
@@ -260,6 +260,22 @@ function weightFor(v){const a=FLEET.meta.vref; if(!a.weights) return null;
  const [v0,v1]=a.vref,[w0,w1]=a.weights; return Math.round((w0+(v-v0)/(v1-v0)*(w1-w0))/50)*50}
 function set(){const all=$('own').checked; return D.landings.filter(l=>all||l.og===D.current_owner).slice().reverse()}
 function label(l){return l.apt?`${l.apt} ${l.rwy}`:'Airport withheld'}
+// Permanent links (SML-14): /TAIL/date/AIRPORT-RUNWAY, -2 for a second one that day; go-arounds end in -ga.
+// Airports withheld: /ID/date/1 by order that day. Never an exact time.
+function slugs(doc){
+ const m={}, n={};
+ const add=(l,ga)=>{const base=l.apt?`${l.apt}-${l.rwy}`.toUpperCase().replace(/[^A-Z0-9-]/g,''):null;
+  const k=`${l.d}/${base||''}${ga?'/ga':''}`; n[k]=(n[k]||0)+1;
+  const s=base?base+(n[k]>1?'-'+n[k]:'')+(ga?'-ga':''):(ga?'ga-':'')+n[k]; m[l.id]=`${l.d}/${s}`};
+ doc.landings.forEach(l=>add(l,false)); (doc.go_arounds||[]).forEach(l=>add(l,true));
+ doc.slug=m; doc.bySlug=Object.fromEntries(Object.entries(m).map(([id,s])=>[s.toUpperCase(),id]));
+}
+const acPath=a=>'/'+encodeURIComponent(a);
+function permalink(id){return D&&D.slug&&D.slug[id]?`${acPath(D.tail||D.pid)}/${D.slug[id]}`:null}
+function showLink(){const u=permalink(sel); if(u&&(location.pathname!==u||location.search)) history.replaceState(null,'',u)}
+function parsePath(){ // /TAIL or /TAIL/date/slug -> {ac, slug}
+ const p=location.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+ return p.length?{ac:p[0],slug:p.length>=3?p.slice(1).join('/'):null}:{}}
 async function loadAircraft(pid){
  const doc=await getJSON(`data/ac/${encodeURIComponent(pid)}.json`);
  return doc;
@@ -271,7 +287,7 @@ function fromApi(r){ // server mode: full data for a tail
   unscored:r.unscored.map(u=>Object.assign({d:new Date(u.t*1000).toISOString().slice(0,10)},u)),go_arounds:r.go_arounds};
 }
 async function open(q){
- history.pushState(null,'',`?ac=${encodeURIComponent(q)}`); await route();
+ history.pushState(null,'',acPath(q)); await route();
 }
 async function showAircraft(q){
  q=q.trim(); let pid=q.toLowerCase(), doc=null;
@@ -281,10 +297,12 @@ async function showAircraft(q){
   try{doc=fromApi(await getJSON(`api/debrief/${encodeURIComponent(q)}`))}catch(e2){}
  }
  if(!doc){status(`<h2>No aircraft called ${esc(q)}</h2><p>Search by tail number or the aircraft's ID (like <span class="pid">sf50-1a2b3c4d</span>) or its tail number, or pick one from <a href="./">the list</a>.</p>`);return}
- D=doc; const L0=set(); sel=L0.length?L0[0].id:(D.landings.length?D.landings[D.landings.length-1].id:null);
- const want=new URLSearchParams(location.search).get('l'); if(want&&D.landings.find(x=>x.id===want)){ if(!L0.find(x=>x.id===want)) $('own').checked=true; sel=want }
+ D=doc; slugs(D); $('own').checked=false; const L0=set(); sel=L0.length?L0[0].id:(D.landings.length?D.landings[D.landings.length-1].id:null);
+ const ps=parsePath().slug;
+ const want=(ps&&D.bySlug[ps.toUpperCase()])||new URLSearchParams(location.search).get('l');
+ if(want&&(D.landings.find(x=>x.id===want)||(D.go_arounds||[]).find(x=>x.id===want))){ if(D.landings.find(x=>x.id===want)&&!L0.find(x=>x.id===want)) $('own').checked=true; sel=want }
  const firstCur=D.landings.find(l=>l.og===D.current_owner);
- $('ownwrap').hidden=!D.landings.some(l=>l.og!==D.current_owner); $('own').checked=false;
+ $('ownwrap').hidden=!D.landings.some(l=>l.og!==D.current_owner);
  D.ownerSince=D.landings.some(l=>l.og!==D.current_owner)?(D.ownerSinceExact||(firstCur&&firstCur.d)):null;
  $('ownlbl').textContent=D.ownerSince?`Include earlier owners (before ${fmtD({d:D.ownerSince})})`:'Include earlier owners';
  status(''); $('home').hidden=true; $('report').hidden=false;
@@ -377,7 +395,7 @@ function renderCard(){
  const w=l.wind||{}; const wtxt=w.spd?`${String(Math.round(w.dir)).padStart(3,'0')}° at ${w.spd}${w.gust?' G'+w.gust:''} kt`:'calm';
  const where=l.apt?`${esc(l.apt)} runway ${esc(l.rwy)}`:'Airport withheld';
  const when=[fmtD(l),fmtT(l)].filter(Boolean).join(', ');
- c.innerHTML=`<div class="ttl"><div><h2>${where}</h2><div class="sub">${GA?`<b>${GA.cat}.</b> ${GA.where}. `:''}${l.apt_name?esc(l.apt_name)+'. ':''}${when}. ${l.align>=3?`Straight-in, established ${l.align} nm out`:`Visual pattern, rolled out on final ${l.align} nm out`}. Wind ${wtxt}, ${Math.round(w.hw||0)>=0?Math.round(w.hw||0)+' kt head':Math.round(-w.hw)+' kt tail'}, ${Math.round(Math.abs(w.xw||0))} kt cross. Runway ${l.apt?'':'about '}${(l.rlen||0).toLocaleString()} ft.</div></div>
+ c.innerHTML=`<div class="ttl"><div><h2>${where}</h2><div class="sub">${GA?`<b>${GA.cat}.</b> ${GA.where}. `:''}${l.apt_name?esc(l.apt_name)+'. ':''}${when}. ${l.align>=3?`Straight-in, established ${l.align} nm out`:`Visual pattern, rolled out on final ${l.align} nm out`}. Wind ${wtxt}, ${Math.round(w.hw||0)>=0?Math.round(w.hw||0)+' kt head':Math.round(-w.hw)+' kt tail'}, ${Math.round(Math.abs(w.xw||0))} kt cross. Runway ${l.apt?'':'about '}${(l.rlen||0).toLocaleString()} ft.${permalink(l.id)?` <a class="plink" href="${esc(permalink(l.id))}">Link to this landing</a>`:''}</div></div>
  <div class="big"><div class="n ${vc(s.verdict)}">${s.score}</div><div class="v ${vc(s.verdict)}">${GA?'Go-around, ':''}${s.verdict}</div></div></div>
  <div class="fig"><h3>Vertical profile</h3><div id="pf"></div><p class="cap">The flown path is colored by estimated airspeed: ${spdKey(s)} Dashed where the airplane was still turning onto final. Circles mark the 1,000 and 500 ft gates; the green dot is the estimated touchdown.</p></div>
  <div class="two"><div class="fig"><h3>From above</h3><div id="pl"></div><p class="cap">Runway points up. Dashed magenta is the extended centerline. Same airspeed colors.</p></div>
@@ -386,6 +404,7 @@ function renderCard(){
  <div class="two"><div class="sec" style="margin-top:22px"><h3>Findings</h3><ul class="fd">${s.findings.map(f=>`<li class="${f.k}">${f.t}</li>`).join('')}</ul></div>
  <div class="sec" style="margin-top:22px"><h3>Conditions</h3><ul class="fd cx">${(s.context.length?s.context:['No extenuating conditions found.']).map(t=>`<li>${t}</li>`).join('')}</ul>
  <div class="metar">${esc(l.metar||'')}</div></div></div>`;
+ showLink();
  $('pf').appendChild(profile(l,s));$('pl').appendChild(plan(l,s));$('sp').appendChild(speed(l,s));
  const rows=[['5 nm','5nm'],['3 nm','3nm'],['1,000 ft','1000ft'],['1 nm','1nm'],['500 ft','500ft']];
  let h='';
@@ -496,7 +515,7 @@ function status(h){$('status').innerHTML=h}
 
 // ---------------------------------------------------------------- routing
 async function route(){
- const p=new URLSearchParams(location.search), ac=p.get('ac')||p.get('tail');
+ const p=new URLSearchParams(location.search), ac=p.get('ac')||p.get('tail')||parsePath().ac;
  if(ac){await showAircraft(ac)}
  else{ $('report').hidden=true; D=null; $('ownwrap').hidden=true; $('title').firstChild.textContent='Score my landing';
   if(FLEET){status('');$('home').hidden=false;const t=p.get('tab');setTab(['ga','gust','rwy'].includes(t)?t:'board',false);renderHome()}
