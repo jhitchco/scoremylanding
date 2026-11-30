@@ -3,11 +3,11 @@
 //
 // web        the public site: server/app.py with the tail lookup off, serving the
 //            published files it syncs from the Bucket's public/ prefix.
-// collector  SML-4: python -m debrief.railway every 3 h (Dockerfile.collector), with a
+// collector  SML-4, SML-8: python -m debrief.railway every 3 h, the only collector (Dockerfile.collector), with a
 //            volume for the download cache. Secrets are preserve(): set on Railway,
 //            never in this file.
-// sml        the Bucket: state/ (encrypted, collector only), public/ (live site
-//            data), staging/ (while SML-5 runs both collectors side by side).
+// sml        the Bucket: state/ (private collector state and the id key), public/
+//            (live site data).
 import { bucket, defineRailway, github, group, preserve, project, ref, service, volume } from "railway/iac";
 
 export default defineRailway(() => {
@@ -37,13 +37,14 @@ export default defineRailway(() => {
     },
   });
 
-  const cache = volume("collector-cache");
+  // Region and size as Railway created them; leaving them out reads as a destructive change.
+  const cache = volume("collector-cache", { region: "iad", sizeMB: 50000 });
 
   const collector = service("collector", {
     source: github("jhitchco/scoremylanding", { branch: "main" }),
     // Its build runs the Python and JS tests.
     build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile.collector" },
-    // Same slot as collect.yml, so SML-5 can compare the two side by side. Railway skips
+    // Every 3 h (the old collect.yml slot). Railway skips
     // a run while the previous one is still going; SML_MAX_MINUTES keeps runs under 3 h.
     deploy: { cronSchedule: "23 */3 * * *", restartPolicyType: "NEVER" },
     volumeMounts: { "/data/cache": cache },
@@ -53,17 +54,22 @@ export default defineRailway(() => {
       SML_MAX_DAYS: "10",
       SML_MAX_MINUTES: "165",
       SML_CACHE: "/data/cache",
-      // staging/ while SML-5 runs both collectors; public/ at cutover.
-      SML_PUBLISH_PREFIX: "staging/",
-      // Post-flight emails stay on Actions until cutover, so owners never get two.
-      SML_NOTIFY: "0",
+      // SML-8 cutover: this is the only collector and publishes the live site.
+      SML_PUBLISH_PREFIX: "public/",
+      // Post-flight emails (needs SML_SUBSCRIBERS and SMTP_* set on Railway).
+      SML_NOTIFY: "1",
+      SML_SITE_URL: "https://scoremylanding.up.railway.app/",
       BUCKET: ref(store, "BUCKET"),
       ENDPOINT: ref(store, "ENDPOINT"),
       REGION: ref(store, "REGION"),
       ACCESS_KEY_ID: ref(store, "ACCESS_KEY_ID"),
       SECRET_ACCESS_KEY: ref(store, "SECRET_ACCESS_KEY"),
+      // Only for the one-time tools/migrate_plain_state.py; the id key then lives in
+      // the Bucket (state/meta/key). Safe to delete from Railway afterwards.
       SML_SECRET: preserve(),
       SML_PRIORITY_DAYS: preserve(),
+      // LADD/PIA tails to show anyway (an owner's own aircraft), comma separated.
+      SML_SHOW_TAILS: preserve(),
       SML_SUBSCRIBERS: preserve(),
       SMTP_USER: preserve(),
       SMTP_PASS: preserve(),

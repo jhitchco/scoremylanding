@@ -56,23 +56,21 @@ def _write_json(path, obj, indent=None):
     os.replace(tmp, path)
 
 
-_seal = anon.seal
-_open = anon.unseal
-
-
 def load_state(key, data_dir, pid):
-    path = os.path.join(data_dir, "state", f"{pid}.bin")
-    if not os.path.exists(path):
-        return None
-    with open(path) as f:
-        return _open(key, f.read())
+    return anon.read_obj(key, os.path.join(data_dir, "state", pid))
 
 
 def save_state(key, data_dir, pid, rec):
-    path = os.path.join(data_dir, "state", f"{pid}.bin")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(_seal(key, rec))
+    anon.write_obj(os.path.join(data_dir, "state", pid), rec)
+
+
+def state_pids(data_dir, type_code):
+    """Every aircraft id with state, whether already plain or still sealed."""
+    found = set()
+    for ext in (".json.gz", ".bin"):
+        for path in glob.glob(os.path.join(data_dir, "state", f"{type_code.lower()}-*{ext}")):
+            found.add(os.path.basename(path)[:-len(ext)])
+    return sorted(found)
 
 
 # --------------------------------------------------------------------------- collection
@@ -313,22 +311,22 @@ def _public_event(e, restricted):
 
 
 def publish(key, data_dir, type_code, days_meta):
-    """Regenerate data/public from the encrypted state."""
+    """Regenerate data/public from the state."""
     pub = os.path.join(data_dir, "public")
     if os.path.isdir(pub):
         shutil.rmtree(pub)
     records = []
-    for path in sorted(glob.glob(os.path.join(data_dir, "state", f"{type_code.lower()}-*.bin"))):
-        with open(path) as f:
-            records.append(_open(key, f.read()))
-    overrides = owners.load(key)
+    for pid in state_pids(data_dir, type_code):
+        records.append(load_state(key, data_dir, pid))
+    overrides = owners.load(key, data_dir)
     records = [owners.apply(r, overrides) for r in records]
     fixes = _runway_fixes(records)
     current = {k for k, v in days_meta.items() if (v or {}).get("v", 1) >= GA_VERSION}
-    index, names = [], {}
+    index = []
     ac = aircraft.info(type_code)
     for rec in records:
         restricted = anon.restricted(rec.get("db_flags"))
+        tail = rec.get("tail") if anon.shown(rec.get("tail"), rec.get("db_flags")) else None
         Ls = sorted(rec["landings"].values(), key=lambda L: L["t"])
         out = []
         for L in Ls:
@@ -336,7 +334,7 @@ def publish(key, data_dir, type_code, days_meta):
             out.append(public_landing(_apply_fix(L, B) if B else L, restricted))
         cur = len(rec.get("owners", [])) - 1
         doc = {
-            "pid": rec["pid"], "type": rec["type"], "desc": rec.get("desc"),
+            "pid": rec["pid"], "tail": tail, "type": rec["type"], "desc": rec.get("desc"),
             "restricted": restricted, "current_owner": cur,
             "landings": out,
             "go_arounds": [],  # filled below, after the runway fix
@@ -352,21 +350,8 @@ def publish(key, data_dir, type_code, days_meta):
         gas = {gid: dict(G, after=after.get(gid)) for gid, G in gas.items()}
         doc["go_arounds"] = [public_go_around(gid, G, restricted) for gid, G in sorted(gas.items(), key=lambda kv: kv[1]["t"])]
         _write_json(os.path.join(pub, "ac", f"{rec['pid']}.json"), doc)
-        # the owner-only file the site decrypts: tail plus everything withheld above
-        detail = {
-            "tail": rec.get("tail"), "hex": rec.get("hex"), "year": rec.get("year"), "owners": rec.get("owners"),
-            "owner_since": overrides.get((rec.get("tail") or "").upper()),
-            "landings": {L["id"]: {k: L.get(k) for k in ("t", "apt", "rwy", "apt_name", "metar", "fe", "airline")} for L in Ls},
-            "go_arounds": {gid: {k: G.get(k) for k in ("t", "apt", "rwy", "apt_name", "metar", "fe", "airline")} for gid, G in gas.items()},
-            "unscored": [{k: e.get(k) for k in ("t", "apt", "name", "why")} for e in rec["unscored"].values()],
-        }
-        with open(os.path.join(pub, "ac", f"{rec['pid']}.bin"), "w") as f:
-            f.write(_seal(key, detail))
-        names[rec["pid"]] = rec.get("tail")
         last = out[-1]["d"] if out else None
-        index.append({"pid": rec["pid"], "n": len(out), "last": last, "restricted": restricted})
-    with open(os.path.join(pub, "names.bin"), "w") as f:
-        f.write(_seal(key, names))
+        index.append({"pid": rec["pid"], "tail": tail, "n": len(out), "last": last, "restricted": restricted})
     done = sorted(k for k, v in days_meta.items() if not (v or {}).get("missing") and not (v or {}).get("failed"))
     meta = {
         "type": type_code, "desc": ac.get("desc"), "vref": ac,
@@ -380,9 +365,6 @@ def publish(key, data_dir, type_code, days_meta):
         "source": "adsb.lol open data (ODbL)",
     }
     _write_json(os.path.join(pub, "index.json"), {"meta": meta, "aircraft": sorted(index, key=lambda e: e["pid"])})
-    # key check so the site can tell a wrong secret from a broken file
-    with open(os.path.join(pub, "keycheck.bin"), "w") as f:
-        f.write(_seal(key, {"ok": True}))
     return meta
 
 
@@ -401,7 +383,7 @@ def main(argv=None):
     ap.add_argument("--publish-only", action="store_true")
     a = ap.parse_args(argv)
 
-    key = anon.secret()
+    key = anon.secret(a.data)
     t_start = time.time()
     days_meta = _read_json(os.path.join(a.data, "meta", "days.json"), {})
     geoid = _read_json(os.path.join(a.data, "meta", "geoid.json"), {})

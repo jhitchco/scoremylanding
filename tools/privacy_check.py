@@ -2,8 +2,12 @@
 
     python tools/privacy_check.py data/public --type SF50 --cache .cache
 
-Checks every public JSON file for: any ICAO address or N-number from the FAA registry,
-owner-style names, exact timestamps, raw METARs, and airport fields on LADD/PIA aircraft.
+Checks every public JSON file for: any ICAO address from the FAA registry, owner-style
+fields, exact timestamps, raw METARs, and airport fields on LADD/PIA aircraft.
+
+Tails (SML-8): a tail may appear only as the "tail" of its own aircraft, in index.json
+and that aircraft's ac/<pid>.json. A LADD/PIA tail may appear only if it is listed in
+SML_SHOW_TAILS. Any other tail anywhere fails the gate.
 """
 
 import argparse
@@ -26,8 +30,27 @@ def main():
     reg = fleet_registry(a.cache, a.type)
     problems = []
     files = glob.glob(os.path.join(a.public, "**", "*.json"), recursive=True)
+    show = {t.strip().upper() for t in (os.environ.get("SML_SHOW_TAILS") or "").replace(";", ",").split(",") if t.strip()}
+    shown = {}  # pid -> tail the index publishes
+    index_path = os.path.join(a.public, "index.json")
+    if os.path.exists(index_path):
+        for e in json.load(open(index_path)).get("aircraft", []):
+            if e.get("tail"):
+                if e.get("restricted") and e["tail"].upper() not in show:
+                    problems.append(f"{index_path}: tail of a LADD/PIA aircraft ({e['pid']})")
+                shown[e["pid"]] = e["tail"]
     for f in files:
         text = open(f).read()
+        allowed = set()
+        if os.path.abspath(f) == os.path.abspath(index_path):
+            allowed = set(shown.values())
+        elif os.path.basename(os.path.dirname(f)) == "ac":
+            pid = os.path.basename(f)[:-5]
+            d = json.loads(text)
+            if d.get("tail") and d["tail"] != shown.get(pid):
+                problems.append(f"{f}: tail not published in index.json")
+            if shown.get(pid):
+                allowed = {shown[pid]}
         low = text.lower()
         # whole hex tokens only: pseudonyms and landing ids are hex too, and a 6-char
         # address turns up inside them by chance once there are enough of them
@@ -35,10 +58,10 @@ def main():
         for h, tail in reg.items():
             if h in hexes:
                 problems.append(f"{f}: ICAO address {h}")
-            if re.search(r"(?<![A-Za-z0-9])" + re.escape(tail) + r"(?![A-Za-z0-9])", text):
+            if tail not in allowed and re.search(r"(?<![A-Za-z0-9])" + re.escape(tail) + r"(?![A-Za-z0-9])", text):
                 problems.append(f"{f}: tail {tail}")
         for pat, what in ((r'"t":\s*1[0-9]{9}', "exact timestamp"), (r'"metar"\s*:\s*"', "raw METAR"),
-                          (r'"(owner|ownOp|owners|hex|tail)"\s*:', "identity field")):
+                          (r'"(owner|ownOp|owners|hex)"\s*:', "identity field")):
             if re.search(pat, text):
                 problems.append(f"{f}: {what}")
         if os.path.basename(os.path.dirname(f)) == "ac":

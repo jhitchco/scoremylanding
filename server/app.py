@@ -122,6 +122,18 @@ def _refresh_loop():
         time.sleep(REFRESH_HOURS * 3600)
 
 
+def _rename(src, dst, tries=10):
+    """Path.rename, retried briefly: on Windows a folder just written can be held open for a
+    moment (indexer, antivirus) and the rename fails with access denied."""
+    for i in range(tries):
+        try:
+            return src.rename(dst)
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.1)
+
+
 def sync_public(s3, bucket_name, out_dir, prefix, last_marker):
     """Replace out_dir with the published prefix when its marker changed. Returns the marker seen.
 
@@ -137,8 +149,8 @@ def sync_public(s3, bucket_name, out_dir, prefix, last_marker):
     shutil.rmtree(old, ignore_errors=True)
     n = bucket.pull(s3, bucket_name, prefix, str(new))
     if out_dir.exists():
-        out_dir.rename(old)
-    new.rename(out_dir)
+        _rename(out_dir, old)
+    _rename(new, out_dir)
     shutil.rmtree(old, ignore_errors=True)
     log.info("synced %d published files from %s", n, prefix)
     return marker
