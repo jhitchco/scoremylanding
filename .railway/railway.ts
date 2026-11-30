@@ -71,9 +71,6 @@ export default defineRailway(() => {
       REGION: ref(store, "REGION"),
       ACCESS_KEY_ID: ref(store, "ACCESS_KEY_ID"),
       SECRET_ACCESS_KEY: ref(store, "SECRET_ACCESS_KEY"),
-      // Only for the one-time tools/migrate_plain_state.py; the id key then lives in
-      // the Bucket (state/meta/key). Safe to delete from Railway afterwards.
-      SML_SECRET: preserve(),
       SML_PRIORITY_DAYS: preserve(),
       // LADD/PIA tails to show anyway (an owner's own aircraft), comma separated.
       SML_SHOW_TAILS: preserve(),

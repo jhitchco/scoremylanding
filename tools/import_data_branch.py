@@ -7,7 +7,7 @@ Copies data-branch/state and data-branch/meta to the Bucket's state/ prefix, whe
 collector cron pulls them from. --publish also copies the already-gated data-branch/public
 to that prefix (with publish.json last) so the Railway site has data before the first run.
 Refuses to overwrite existing state unless --force. Needs the Bucket's variables in the
-environment (BUCKET, ENDPOINT, REGION, ACCESS_KEY_ID, SECRET_ACCESS_KEY); never needs SML_SECRET.
+environment (BUCKET, ENDPOINT, REGION, ACCESS_KEY_ID, SECRET_ACCESS_KEY).
 """
 
 import argparse

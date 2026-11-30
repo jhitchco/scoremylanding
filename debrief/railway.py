@@ -12,7 +12,7 @@ Replaces .github/workflows/collect.yml. In order:
   6. Only if the gate passed: mirror data/public to SML_PUBLISH_PREFIX, publish.json last,
      which is the marker the web service waits for.
 
-Variables: the Bucket's BUCKET/ENDPOINT/REGION/ACCESS_KEY_ID/SECRET_ACCESS_KEY, SML_SECRET (only until data/meta/key exists),
+Variables: the Bucket's BUCKET/ENDPOINT/REGION/ACCESS_KEY_ID/SECRET_ACCESS_KEY,
 SML_PUBLISH_PREFIX (default staging/; Railway sets public/), SML_PRIORITY_DAYS, SML_NOTIFY, SML_MAX_DAYS,
 SML_MAX_MINUTES, SML_SINCE, SML_TYPE, SML_CACHE, SML_DATA, and the SMTP_* / SML_SUBSCRIBERS
 settings debrief.notify reads. Logs name prefixes and counts only, never a tail or address.

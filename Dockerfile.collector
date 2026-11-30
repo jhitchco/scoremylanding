@@ -14,7 +14,6 @@ COPY debrief debrief
 COPY tools tools
 COPY site site
 COPY tests tests
-COPY owner_since.bin .
 # A failing Python or JS test fails the build, so Railway never deploys it.
 RUN rm -rf site/data && DEBRIEF_OUT=/tmp/test-out python -m unittest discover -s tests \
  && node tests/score.test.js && rm -rf tests /tmp/test-out

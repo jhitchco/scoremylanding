@@ -33,14 +33,18 @@ class Key(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.data = tmp.name
 
-    def test_secret_is_saved_then_the_file_wins(self):
-        self.assertEqual(anon.secret(self.data, {"SML_SECRET": " old \n"}), b"old")
+    def test_the_key_file_is_the_key(self):
+        os.makedirs(os.path.join(self.data, "meta"))
+        with open(anon.key_path(self.data), "w") as f:
+            f.write(" old \n")
         self.assertEqual(anon.secret(self.data, {}), b"old")
-        self.assertEqual(anon.secret(self.data, {"SML_SECRET": "other"}), b"old")
+        self.assertEqual(anon.secret(self.data, {"SML_SECRET": "other", "SML_NEW_KEY": "1"}), b"old")
 
-    def test_no_key_anywhere_stops(self):
+    def test_no_key_stops_and_the_old_secret_is_ignored(self):
         with self.assertRaises(SystemExit):
             anon.secret(self.data, {})
+        with self.assertRaises(SystemExit):
+            anon.secret(self.data, {"SML_SECRET": "old"})
 
     def test_new_local_key_on_request(self):
         k = anon.secret(self.data, {"SML_NEW_KEY": "1"})
@@ -126,34 +130,6 @@ class Publish(unittest.TestCase):
         rc, out = self.gate(pub, {"SML_SHOW_TAILS": ""})
         self.assertEqual(rc, 1)
         self.assertIn("tail N200CD", out)
-
-
-@unittest.skipUnless(os.path.isdir(TOOLS), "tools/ not in this image")
-class Migrate(unittest.TestCase):
-    def test_converts_sealed_state_notify_and_owner_dates(self):
-        tool = load_tool("migrate_plain_state")
-        with tempfile.TemporaryDirectory() as d:
-            data = os.path.join(d, "data")
-            os.makedirs(os.path.join(data, "state"))
-            r = rec("sf50-11111111", "a00001", "N100AB")
-            for name, obj in (("sf50-11111111", r), ("notify", {"N100AB": {"last_t": 1}})):
-                with open(os.path.join(data, "state", name + ".bin"), "w") as f:
-                    f.write(anon.seal(b"s3cret", obj))
-            legacy = os.path.join(d, "owner_since.bin")
-            with open(legacy, "w") as f:
-                f.write(anon.seal(b"s3cret", {"N100AB": "2026-05-01"}))
-            n, sealed = tool.convert(data, {"SML_SECRET": "s3cret"}, legacy)
-            self.assertEqual(n, 3)
-            self.assertEqual(sorted(sealed), ["state/notify.bin", "state/sf50-11111111.bin"])
-            self.assertEqual(collect.load_state(None, data, "sf50-11111111"), r)
-            self.assertEqual(anon.read_obj(None, os.path.join(data, "meta", "owner_since")), {"N100AB": "2026-05-01"})
-            self.assertEqual(anon.secret(data, {}), b"s3cret")
-            self.assertEqual(os.listdir(os.path.join(data, "state")).count("notify.json.gz"), 1)
-
-    def test_needs_the_secret(self):
-        tool = load_tool("migrate_plain_state")
-        with tempfile.TemporaryDirectory() as d, self.assertRaises(SystemExit):
-            tool.convert(d, {})
 
 
 if __name__ == "__main__":

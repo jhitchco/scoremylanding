@@ -7,8 +7,7 @@
 ADS-B owner fields lag real sales by months, so an owner can set the date directly.
 Landings before the date count as an earlier owner: left out of the leaderboard, the
 trend and the fleet comparison unless "Include earlier owners" is ticked.
-The dates live with the private state (data/meta/owner_since.json.gz, in the Bucket);
-the old encrypted owner_since.bin in the repo is read only by the one-time migration.
+The dates live with the private state (data/meta/owner_since.json.gz, in the Bucket).
 On Railway: railway run --service collector, after pulling state/ from the Bucket.
 """
 
@@ -19,9 +18,6 @@ import os
 import sys
 
 from . import anon
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEGACY = os.path.join(ROOT, "owner_since.bin")  # pre-SML-8, encrypted, in the repo
 
 
 def _base(data_dir):
