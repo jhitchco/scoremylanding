@@ -89,19 +89,34 @@ def confirm(s3, bucket, token, now=None):
         return None
     sub = {**rec, "confirmed": int(now)}
     _put(s3, bucket, SUBS + token + ".json", sub)
-    return sub
+    return {**sub, "new": True}
 
 
 def unsubscribe(s3, bucket, token):
-    """Remove one subscription (or a pending signup). Returns its tail, or None."""
+    """Remove one subscription (or a pending signup). Returns it, or None."""
     if not TOKEN_RE.match(token or ""):
         return None
     for prefix in (SUBS, PENDING):
         rec = _get(s3, bucket, prefix + token + ".json")
         if rec:
             s3.delete_object(Bucket=bucket, Key=prefix + token + ".json")
-            return rec["tail"]
+            return {**rec, "confirmed": rec.get("confirmed") if prefix == SUBS else None}
     return None
+
+
+def owner_notice(event, sub, total, site):
+    """The short email to the site owner when someone confirms or stops alerts."""
+    verb = "signed up for" if event == "signup" else "unsubscribed from"
+    line = f"{sub['email']} {verb} landing alerts for {sub['tail']}."
+    text = (f"{line}\n\nConfirmed alert signups now: {total}.\n\n"
+            f"{site}?ac={sub['tail']}\n\nScore My Landing")
+    body = (f'<!doctype html><html><body style="font-family:-apple-system,\'Segoe UI\',Arial,sans-serif;color:#17212C">'
+            f'<p style="font-size:15px">{html.escape(line)}</p>'
+            f'<p style="font-size:14px;color:#4B5866">Confirmed alert signups now: {total}.</p>'
+            f'<p><a href="{html.escape(site, quote=True)}?ac={html.escape(sub["tail"], quote=True)}">'
+            f'Open {html.escape(sub["tail"])}</a></p></body></html>')
+    subject = f"Score My Landing: {sub['email']} {verb} {sub['tail']} alerts"
+    return {"subject": subject, "text": text, "html": body}
 
 
 def confirm_email(tail, link, site):
