@@ -34,8 +34,9 @@ from .sources import flatten
 FT_PER_NM = 6076.1
 # Bump when analysis changes what is stored per event; older days are re-queued behind new ones.
 # 2: go-arounds measured like approaches (gates, decision height), practice-session counts.
-ANALYSIS_VERSION = 3
+ANALYSIS_VERSION = 4
 # 3: arrivals that vanish on short final are scored from the gates they show.
+# 4: threshold crossing only from consecutive points lined up with the runway (SML-15).
 GA_VERSION = 2  # first version that measures go-arounds
 
 
