@@ -28,7 +28,7 @@ async function useType(t){ // load one type's fleet and names; no-op if already 
  renderTypes(); renderMethod();
 }
 function renderTypes(){
- const nav=$('types'); if(!TYPES||TYPES.length<2){nav.hidden=true;return}
+ const nav=$('types'); if(CUR) document.documentElement.dataset.type=CUR; if(!TYPES||TYPES.length<2){nav.hidden=true;return}
  nav.hidden=false;
  nav.innerHTML=TYPES.map(t=>`<a href="/?type=${t.type}" data-type="${t.type}" aria-current="${t.type===CUR}" title="${esc(t.desc)}: ${t.aircraft.toLocaleString()} aircraft">${esc(t.type)}</a>`).join('');
  nav.querySelectorAll('a').forEach(a=>a.onclick=e=>{e.preventDefault(); history.pushState(null,'','/?type='+a.dataset.type); route()});
