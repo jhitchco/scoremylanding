@@ -2,7 +2,7 @@
 // Data, per type (SML-7): data/<TYPE>/fleet.json, index.json (tails, except LADD/PIA aircraft),
 // ac/<pid>.json; data/types.json lists the types. Without types.json, the old flat data/ layout.
 // Server mode (Docker) also answers api/debrief/<tail> with full, non-anonymized data.
-let TYPES=null, CUR=null, FLEET=null, NAMES=null, D=null, vref=81, sel=null, sortBy='score', sortDir=-1, trendWin=90;
+let TYPES=null, ALL=null, allBwWin=30, CUR=null, FLEET=null, NAMES=null, D=null, vref=81, sel=null, sortBy='score', sortDir=-1, trendWin=90;
 const $=id=>document.getElementById(id);
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -27,10 +27,88 @@ async function useType(t){ // load one type's fleet and names; no-op if already 
  try{const ix=await getJSON(dataDir(t)+'index.json'); NAMES=Object.fromEntries(ix.aircraft.filter(a=>a.tail).map(a=>[a.pid,a.tail]))}catch(e){NAMES=null}
  renderTypes(); renderMethod();
 }
+
+// ---------------------------------------------------------------- all types (SML-7)
+// Every type side by side, each scored at its own Vref (the one saved on its tab, or its
+// default), since an SR20 and a PC-12 land at very different speeds.
+const vrefFor=(t,F)=>{const v=F.meta.vref; const x=+(store.get('sml_vref_'+t)||(t==='SF50'?store.get('sml_vref'):null)||v.default); return F.vrefs.includes(x)?x:v.default};
+async function loadAll(){
+ ALL=ALL||{};
+ await Promise.all(TYPES.filter(t=>!ALL[t.type]).map(async t=>{
+  try{const [F,ix]=await Promise.all([getJSON(dataDir(t.type)+'fleet.json'),getJSON(dataDir(t.type)+'index.json')]);
+   ALL[t.type]={F,names:Object.fromEntries(ix.aircraft.filter(a=>a.tail).map(a=>[a.pid,a.tail]))}}catch(e){}
+ }));
+}
+async function showAllTypes(){
+ $('report').hidden=true; $('home').hidden=true; D=null; $('ownwrap').hidden=true; $('vrefwrap').hidden=true;
+ $('title').firstChild.textContent='Score my landing';
+ CUR='ALL'; FLEET=null; renderTypes();
+ status('<h2>Loading every type…</h2>'); await loadAll(); status('');
+ NAMES=Object.assign({},...Object.values(ALL).map(x=>x.names));
+ $('all').hidden=false; renderAllTypes();
+}
+function allRows(){
+ return TYPES.filter(t=>ALL[t.type]).map(t=>{
+  const F=ALL[t.type].F, v=vrefFor(t.type,F), i=F.vrefs.indexOf(v), R=F.aircraft.filter(a=>a.n>=3&&a.s);
+  const vals=R.map(a=>a.s[i]).sort((a,b)=>a-b), st=R.map(a=>a.st?a.st[i]:null).filter(x=>x!=null).sort((a,b)=>a-b);
+  const q=p=>vals.length?vals[Math.min(vals.length-1,Math.floor(p*vals.length))]:null;
+  return {type:t.type,desc:t.desc,F,v,i,R,n:F.aircraft.filter(a=>a.n).length,landings:F.meta.scored_landings_12mo||0,
+   q10:q(.1),q25:q(.25),med:q(.5),q75:q(.75),q90:q(.9),stab:st.length?st[st.length>>1]:null};
+ });
+}
+const scCls=v=>v==null?'':v>=80?'c-Good':v>=65?'c-Fair':'c-Needs';
+const tchip=t=>`<span class="tchip" data-type="${esc(t)}">${esc(t)}</span>`;
+function renderAllTypes(){
+ const rows=allRows(); if(!rows.length){status('<h2>No fleet data yet</h2>');return}
+ const nAc=rows.reduce((a,r)=>a+r.n,0), nL=rows.reduce((a,r)=>a+r.landings,0);
+ $('sum').textContent=`All types. ${nAc.toLocaleString()} aircraft with landings in the last 12 months, ${nL.toLocaleString()} landings scored from open ADS-B data, each type at its own Vref.`;
+ $('allvref').textContent=`Each type is scored against its own Vref: ${rows.map(r=>`${r.type} ${r.v} kt`).join(', ')}. Change one on that type's tab. Each bar is the middle half of that type's aircraft with 3 or more landings, the whiskers run from 10% to 90%, and the heavy mark is the median.`;
+ typeRanges($('allbox'),rows);
+ $('alltbl').innerHTML=`<thead><tr><th class="l">Type</th><th>Vref</th><th>Aircraft</th><th>Ranked</th><th>Landings</th><th>Median score</th><th>Stable at 500 ft</th></tr></thead><tbody>`+
+  rows.map(r=>`<tr data-go="${r.type}" tabindex="0"><td class="l">${tchip(r.type)} ${esc(r.desc)}</td><td>${r.v}</td><td>${r.n.toLocaleString()}</td><td>${r.R.length.toLocaleString()}</td><td>${r.landings.toLocaleString()}</td><td class="${scCls(r.med)}">${r.med==null?'':Math.round(r.med)}</td><td>${r.stab==null?'':Math.round(100*r.stab)+'%'}</td></tr>`).join('')+'</tbody>';
+ $('alltbl').querySelectorAll('tr[data-go]').forEach(tr=>{const go=()=>{history.pushState(null,'','/?type='+tr.dataset.go);route()}; tr.onclick=go; tr.onkeydown=e=>{if(e.key==='Enter')go()}});
+ // best and worst across types
+ const wins=[...new Set(rows.flatMap(r=>((r.F.bestworst||{}).windows||[]).map(w=>w.days)))].sort((a,b)=>a-b);
+ if(!wins.includes(allBwWin)&&wins.length) allBwWin=wins[0];
+ $('allbwwin').innerHTML=wins.map(d=>`<button type="button" data-d="${d}" aria-pressed="${d===allBwWin}">Last ${d} days</button>`).join('');
+ $('allbwwin').querySelectorAll('button').forEach(b=>b.onclick=()=>{allBwWin=+b.dataset.d;renderAllTypes()});
+ const best=[],worst=[];
+ for(const r of rows){const W=((r.F.bestworst||{}).windows||[]).find(w=>w.days===allBwWin); if(!W) continue;
+  for(const e of (W.best[r.i]||[]).slice(0,2)) best.push({...e,type:r.type}); for(const e of (W.worst[r.i]||[]).slice(0,2)) worst.push({...e,type:r.type})}
+ best.sort((a,b)=>b.score-a.score); worst.sort((a,b)=>a.score-b.score);
+ $('allbwnote').textContent=`The 2 best and 2 worst approaches of each type in the last ${allBwWin} days, each at its own Vref.`;
+ $('allbw').innerHTML=bwList('Best','c-Good',best,true)+bwList('Worst','c-Needs',worst,true);
+ wireBw($('allbw'));
+ // top aircraft across types
+ const top=rows.flatMap(r=>r.R.map(a=>({a,type:r.type,score:a.s[r.i],stab:a.st?a.st[r.i]:null}))).sort((x,y)=>y.score-x.score||y.a.n-x.a.n).slice(0,50);
+ $('alllbnote').textContent='The 50 highest average scores of any type, among aircraft with 3 or more landings in the last 12 months. Pick a type above for its full leaderboard.';
+ $('alllb').innerHTML=`<thead><tr><th>Rank</th><th class="l">Aircraft</th><th class="l">Type</th><th>Landings</th><th>Avg score</th><th>Stable at 500 ft</th><th>Last landing</th></tr></thead><tbody>`+
+  top.map((x,k)=>{const nm=nameOf(x.a.pid), v=Math.round(x.score);
+   return `<tr data-pid="${x.a.pid}" tabindex="0"><td>${k+1}</td><td class="l">${nm?`<b class="tail">${esc(nm)}</b>`:`<span class="pid">${x.a.pid}</span>`}</td><td class="l">${tchip(x.type)}</td><td>${x.a.n}</td><td class="${scCls(v)}">${v}</td><td>${x.stab==null?'':Math.round(100*x.stab)+'%'}</td><td>${x.a.last||''}</td></tr>`}).join('')+'</tbody>';
+ $('alllb').querySelectorAll('tr[data-pid]').forEach(tr=>{const go=()=>open(tr.dataset.pid); tr.onclick=go; tr.onkeydown=e=>{if(e.key==='Enter')go()}});
+}
+// One row per type: whiskers 10% to 90%, box 25% to 75%, median mark, in the type's color.
+function typeRanges(box,rows){
+ box.innerHTML=''; rows=rows.filter(r=>r.med!=null); if(!rows.length) return;
+ const W=Math.max(320,Math.min(760,box.clientWidth||760)),mL=56,mR=36,rh=34,top=10,H=top+rows.length*rh+30;
+ const lo=Math.max(0,Math.floor((Math.min(...rows.map(r=>r.q10))-5)/10)*10),hi=100,sx=v=>mL+(v-lo)/(hi-lo)*(W-mL-mR);
+ const s=svg(W,H); s.setAttribute('role','img');
+ s.setAttribute('aria-label','Average score per aircraft by type. '+rows.map(r=>`${r.type}: median ${Math.round(r.med)}, middle half ${Math.round(r.q25)} to ${Math.round(r.q75)}`).join('. '));
+ for(let v=lo;v<=hi;v+=10){el('line',{x1:sx(v),x2:sx(v),y1:top-4,y2:top+rows.length*rh,stroke:css('--grid')},s); txt(s,sx(v),top+rows.length*rh+16,v,{'text-anchor':'middle','font-size':11,fill:css('--ink2')})}
+ rows.forEach((r,k)=>{
+  const y=top+k*rh+rh/2, g=el('g',{'data-type':r.type},s);
+  txt(g,mL-10,y+5,r.type,{'text-anchor':'end','font-size':14,'font-weight':600,fill:css('--ink'),style:'font-family:var(--fc)'});
+  el('line',{x1:sx(r.q10),x2:sx(r.q90),y1:y,y2:y,style:'stroke:var(--tc);stroke-width:2'},g);
+  el('rect',{x:sx(r.q25),y:y-9,width:Math.max(2,sx(r.q75)-sx(r.q25)),height:18,style:'fill:var(--tc);fill-opacity:.25;stroke:var(--tc);stroke-width:1.5'},g);
+  el('line',{x1:sx(r.med),x2:sx(r.med),y1:y-12,y2:y+12,stroke:css('--ink'),'stroke-width':3},g);
+  txt(g,sx(r.q90)+8,y+4,Math.round(r.med),{'font-size':12,fill:css('--ink2')});
+ });
+ box.appendChild(s);
+}
 function renderTypes(){
  const nav=$('types'); if(CUR) document.documentElement.dataset.type=CUR; if(!TYPES||TYPES.length<2){nav.hidden=true;return}
  nav.hidden=false;
- nav.innerHTML=TYPES.map(t=>`<a href="/?type=${t.type}" data-type="${t.type}" aria-current="${t.type===CUR}" title="${esc(t.desc)}: ${t.aircraft.toLocaleString()} aircraft">${esc(t.type)}</a>`).join('');
+ nav.innerHTML=`<a href="/?type=ALL" data-type="ALL" aria-current="${CUR==='ALL'}" title="Every type side by side">All</a>`+TYPES.map(t=>`<a href="/?type=${t.type}" data-type="${t.type}" aria-current="${t.type===CUR}" title="${esc(t.desc)}: ${t.aircraft.toLocaleString()} aircraft">${esc(t.type)}</a>`).join('');
  nav.querySelectorAll('a').forEach(a=>a.onclick=e=>{e.preventDefault(); history.pushState(null,'','/?type='+a.dataset.type); route()});
 }
 
@@ -65,7 +143,7 @@ function renderHome(){
 }
 
 function bwList(title,cls,items,showAc){
- const li=items.map(e=>`<li><button type="button" class="bwrow" data-pid="${e.pid}" data-id="${e.id}"><span class="bwsc ${vc(e.verdict)}">${e.score}</span><span class="bwbody"><b>${showAc?`<span class="pid">${nameOf(e.pid)?esc(nameOf(e.pid)):e.pid}</span> `:''}${e.apt?esc(e.apt)+' '+esc(e.rwy):'Airport withheld'}</b><span class="meta">${esc(e.when||e.d)}${e.why?'. '+esc(e.why):''}</span></span></button></li>`).join('');
+ const li=items.map(e=>`<li><button type="button" class="bwrow" data-pid="${e.pid}" data-id="${e.id}"><span class="bwsc ${vc(e.verdict)}">${e.score}</span><span class="bwbody"><b>${e.type?tchip(e.type)+' ':''}${showAc?`<span class="pid">${nameOf(e.pid)?esc(nameOf(e.pid)):e.pid}</span> `:''}${e.apt?esc(e.apt)+' '+esc(e.rwy):'Airport withheld'}</b><span class="meta">${esc(e.when||e.d)}${e.why?'. '+esc(e.why):''}</span></span></button></li>`).join('');
  return `<div class="bwcol"><h3 class="${cls}">${title}</h3>${items.length?`<ol>${li}</ol>`:'<p class="note">Not enough landings yet.</p>'}</div>`;
 }
 function wireBw(box){box.querySelectorAll('.bwrow').forEach(b=>b.onclick=()=>{
@@ -522,6 +600,7 @@ function renderUn(){
 function renderAll(){
  if(D&&!$('report').hidden){renderList();renderCard();renderTrend();renderAcBestWorst();renderIns();renderFleet();renderGaList()}
  else if(FLEET&&!$('home').hidden) renderHome();
+ else if(ALL&&$('all')&&!$('all').hidden) renderAllTypes();
  $('vo').textContent=vref; const wt=FLEET?weightFor(vref):null; $('wt').textContent=wt?`(~${wt.toLocaleString()} lb)`:'';
 }
 function renderMethod(){
@@ -538,8 +617,10 @@ function status(h){$('status').innerHTML=h}
 // ---------------------------------------------------------------- routing
 async function route(){
  const p=new URLSearchParams(location.search), ac=p.get('ac')||p.get('tail')||parsePath().ac;
+ if($('all')) $('all').hidden=true; if($('vrefwrap')) $('vrefwrap').hidden=false; // guarded: an older cached index.html lacks them
  if(ac){await showAircraft(ac)}
- else{ if(TYPES){const w=(p.get('type')||'').toUpperCase(); await useType(TYPES.find(t=>t.type===w)?w:(CUR||TYPES[0].type))}
+ else if(TYPES&&(p.get('type')||'').toUpperCase()==='ALL'){await showAllTypes(); return}
+ else{ if(TYPES){const w=(p.get('type')||'').toUpperCase(); await useType(TYPES.find(t=>t.type===w)?w:(CUR&&CUR!=='ALL'?CUR:TYPES[0].type))}
   $('report').hidden=true; D=null; $('ownwrap').hidden=true; $('title').firstChild.textContent='Score my landing';
   if(FLEET){status('');$('home').hidden=false;const t=p.get('tab');setTab(['ga','gust','rwy'].includes(t)?t:'board',false);renderHome()}
   else status('<h2>No fleet data yet</h2><p>The collector publishes here after its first run.</p>') }

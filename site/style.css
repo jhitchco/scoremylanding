@@ -186,4 +186,7 @@ table.un tbody tr[data-id]:hover{background:var(--wash)}
 .types a{font-family:var(--fc);font-size:16px;font-weight:600;letter-spacing:.03em;color:var(--ink2);text-decoration:none;padding:4px 10px;border:1px solid var(--rule);box-shadow:inset 0 -3px 0 var(--tc,var(--rule))}
 .types a:hover{color:var(--ink);border-color:var(--tc,var(--ink2))}
 .types a[aria-current="true"]{color:var(--ink);border-color:var(--tc,var(--mag));background:color-mix(in srgb,var(--tc,var(--mag)) 16%,transparent);box-shadow:inset 0 -3px 0 var(--tc,var(--mag))}
+.types a[data-type="ALL"]{--tc:var(--ink2)}
+.tchip{display:inline-block;font-family:var(--fc);font-weight:600;font-size:13px;letter-spacing:.03em;line-height:1;padding:3px 6px 2px;color:var(--ink);border:1px solid var(--tc,var(--rule));box-shadow:inset 0 -2px 0 var(--tc,var(--rule));background:color-mix(in srgb,var(--tc,var(--rule)) 14%,transparent);vertical-align:1px}
+@media (max-width:420px){.types{gap:4px}.types a{padding:4px 6px;font-size:15px;letter-spacing:.01em}}
 .types a:focus-visible{outline:2px solid var(--mag);outline-offset:2px}

@@ -19,7 +19,7 @@
   </form>
  </div>
  <div class="ctl">
-  <label>Vref <input id="vref" type="range" min="76" max="89" step="1" value="81"><output id="vo">81</output><span id="wt"></span></label>
+  <label id="vrefwrap">Vref <input id="vref" type="range" min="76" max="89" step="1" value="81"><output id="vo">81</output><span id="wt"></span></label>
   <label id="ownwrap" hidden><input id="own" type="checkbox"> <span id="ownlbl">Include earlier owners</span></label>
  </div>
 </header>
@@ -79,6 +79,23 @@
    <p class="trendhead" id="gusthead"></p>
    <div id="gustplot"></div>
    <p class="note" id="gustnote"></p></div>
+ </div>
+</section>
+
+<section id="all" hidden>
+ <div class="sec first"><h2>How the types compare</h2>
+  <p class="note" id="allvref"></p>
+  <div id="allbox"></div>
+  <div class="tbl"><table class="lb" id="alltbl"></table></div>
+ </div>
+ <div class="sec"><h2>Best and worst approaches, all types</h2>
+  <div class="seg" id="allbwwin" role="group" aria-label="Best and worst window"></div>
+  <p class="note" id="allbwnote"></p>
+  <div class="bw" id="allbw"></div>
+ </div>
+ <div class="sec"><h2>Top aircraft, all types</h2>
+  <p class="note" id="alllbnote"></p>
+  <div class="tbl"><table class="lb" id="alllb"></table></div>
  </div>
 </section>
 
