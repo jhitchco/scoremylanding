@@ -167,7 +167,23 @@ table.un tbody tr[data-id]:hover{background:var(--wash)}
 .alerts .note:empty{display:none}
 /* SML-7 aircraft type switcher */
 .types{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
-.types a{font-family:var(--fc);font-size:16px;font-weight:600;letter-spacing:.03em;color:var(--ink2);text-decoration:none;padding:4px 10px;border:1px solid var(--rule)}
-.types a:hover{color:var(--ink);border-color:var(--ink2)}
-.types a[aria-current="true"]{color:var(--ink);border-color:var(--mag);box-shadow:inset 0 -2px 0 var(--mag)}
+/* SML-7 type colors: one hue per type, kept clear of the score colors (green, amber, red)
+   and the magenta accent. [data-type] is on each tab and on <html> for the current type. */
+[data-type="SF50"]{--tc:#4A4FC4}[data-type="SR20"]{--tc:#0E7A84}[data-type="SR22"]{--tc:#1F6DB5}[data-type="SR22T"]{--tc:#7B3FB6}[data-type="PC12"]{--tc:#8A5B30}[data-type="TBM"]{--tc:#52677D}
+@media (prefers-color-scheme:dark){
+:root:not([data-theme="light"]) [data-type="SF50"],:root:not([data-theme="light"])[data-type="SF50"]{--tc:#9297F2}
+:root:not([data-theme="light"]) [data-type="SR20"],:root:not([data-theme="light"])[data-type="SR20"]{--tc:#4FC4CD}
+:root:not([data-theme="light"]) [data-type="SR22"],:root:not([data-theme="light"])[data-type="SR22"]{--tc:#6BAFEF}
+:root:not([data-theme="light"]) [data-type="SR22T"],:root:not([data-theme="light"])[data-type="SR22T"]{--tc:#B48DEC}
+:root:not([data-theme="light"]) [data-type="PC12"],:root:not([data-theme="light"])[data-type="PC12"]{--tc:#D6A06C}
+:root:not([data-theme="light"]) [data-type="TBM"],:root:not([data-theme="light"])[data-type="TBM"]{--tc:#A3B8CE}}
+:root[data-theme="dark"] [data-type="SF50"],:root[data-theme="dark"][data-type="SF50"]{--tc:#9297F2}
+:root[data-theme="dark"] [data-type="SR20"],:root[data-theme="dark"][data-type="SR20"]{--tc:#4FC4CD}
+:root[data-theme="dark"] [data-type="SR22"],:root[data-theme="dark"][data-type="SR22"]{--tc:#6BAFEF}
+:root[data-theme="dark"] [data-type="SR22T"],:root[data-theme="dark"][data-type="SR22T"]{--tc:#B48DEC}
+:root[data-theme="dark"] [data-type="PC12"],:root[data-theme="dark"][data-type="PC12"]{--tc:#D6A06C}
+:root[data-theme="dark"] [data-type="TBM"],:root[data-theme="dark"][data-type="TBM"]{--tc:#A3B8CE}
+.types a{font-family:var(--fc);font-size:16px;font-weight:600;letter-spacing:.03em;color:var(--ink2);text-decoration:none;padding:4px 10px;border:1px solid var(--rule);box-shadow:inset 0 -3px 0 var(--tc,var(--rule))}
+.types a:hover{color:var(--ink);border-color:var(--tc,var(--ink2))}
+.types a[aria-current="true"]{color:var(--ink);border-color:var(--tc,var(--mag));background:color-mix(in srgb,var(--tc,var(--mag)) 16%,transparent);box-shadow:inset 0 -3px 0 var(--tc,var(--mag))}
 .types a:focus-visible{outline:2px solid var(--mag);outline-offset:2px}
