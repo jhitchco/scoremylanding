@@ -152,6 +152,28 @@ def touchdown_reference(pts, i):
     return min(fin) if fin else None
 
 
+def _threshold(rows):
+    """The last time the airplane crossed the threshold line near the centerline, heading
+    down the runway. Only consecutive points count: interpolating across points that are
+    far apart (a pass over the field, then a base turn with coverage ending on final)
+    used to invent a crossing hundreds of feet up."""
+    rev = list(reversed(rows))
+    for b, a in zip(rev, rev[1:]):  # a comes just before b in time
+        if a["x"] < 0 or b["x"] > 0 or a["x"] == b["x"] or b["t"] - a["t"] > 30:
+            continue
+        if max(abs(a["c"]), abs(b["c"])) >= 1500 or max(abs(a["trkdev"]), abs(b["trkdev"])) > 45:
+            continue
+        f = a["x"] / (a["x"] - b["x"])
+        out = {}
+        for k, va in a.items():
+            vb = b.get(k)
+            if isinstance(va, (int, float)) and isinstance(vb, (int, float)) and not isinstance(va, bool):
+                out[k] = va + f * (vb - va)
+        out["x"] = 0.0
+        return out
+    return None
+
+
 def measure(pts, i, rw, db, cache_dir, ref, lowcov):
     T = pts[i]["t"]
     apt = db.airport(rw["apt"])
@@ -195,7 +217,7 @@ def measure(pts, i, rw, db, cache_dir, ref, lowcov):
     gates = {f"{nm}nm": _interp(rev, "r", nm) for nm in (5, 3, 1)}
     gates["1000ft"] = _interp(rev, "hat", 1000)
     gates["500ft"] = _interp(rev, "hat", 500)
-    thr = _interp(list(reversed([q for q in rows if abs(q["c"]) < 1500])), "x", 0.0)
+    thr = _threshold(rows)
 
     td = None
     if not lowcov:
@@ -223,9 +245,13 @@ def measure(pts, i, rw, db, cache_dir, ref, lowcov):
     cum = [0.0] * len(rows)
     for k in range(len(rows) - 2, -1, -1):
         cum[k] = cum[k + 1] + hav(rows[k]["lat"], rows[k]["lon"], rows[k + 1]["lat"], rows[k + 1]["lon"])
-    t_thr = thr["t"] if thr else 0
-    k0 = min(range(len(rows)), key=lambda k: abs(rows[k]["t"] - t_thr)) if rows else 0
-    c0 = cum[k0] if rows else 0
+    if thr:
+        k0 = min(range(len(rows)), key=lambda k: abs(rows[k]["t"] - thr["t"]))
+        c0 = cum[k0]
+    else:
+        # never seen over the threshold (coverage ended on final): the last point is still
+        # its along-runway distance out, so the profile ends there instead of at 0 nm
+        c0 = -max(rows[-1]["x"], 0.0) if rows else 0
 
     def g(d):
         if not d:
