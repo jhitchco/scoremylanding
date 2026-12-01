@@ -28,6 +28,7 @@ def main():
     ap.add_argument("--cache", default=".cache")
     a = ap.parse_args()
     reg = fleet_registry(a.cache, a.type)
+    reg_hex, reg_tails = set(reg), set(reg.values())
     problems = []
     files = glob.glob(os.path.join(a.public, "**", "*.json"), recursive=True)
     show = {t.strip().upper() for t in (os.environ.get("SML_SHOW_TAILS") or "").replace(";", ",").split(",") if t.strip()}
@@ -55,11 +56,12 @@ def main():
         # whole hex tokens only: pseudonyms and landing ids are hex too, and a 6-char
         # address turns up inside them by chance once there are enough of them
         hexes = set(re.findall(r"(?<![0-9a-f])[0-9a-f]{6}(?![0-9a-f])", low))
-        for h, tail in reg.items():
-            if h in hexes:
-                problems.append(f"{f}: ICAO address {h}")
-            if tail not in allowed and re.search(r"(?<![A-Za-z0-9])" + re.escape(tail) + r"(?![A-Za-z0-9])", text):
-                problems.append(f"{f}: tail {tail}")
+        for h in sorted(hexes & reg_hex):
+            problems.append(f"{f}: ICAO address {h}")
+        # every N-number-shaped token, checked against the registry by set (fast for big fleets)
+        words = set(re.findall(r"(?<![A-Za-z0-9])N[0-9][0-9A-Z]{0,4}(?![A-Za-z0-9])", text))
+        for tail in sorted((words & reg_tails) - allowed):
+            problems.append(f"{f}: tail {tail}")
         for pat, what in ((r'"t":\s*1[0-9]{9}', "exact timestamp"), (r'"metar"\s*:\s*"', "raw METAR"),
                           (r'"(owner|ownOp|owners|hex)"\s*:', "identity field")):
             if re.search(pat, text):

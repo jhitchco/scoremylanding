@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Score my landing</title>
-<meta name="description" content="Stabilized-approach scores for every landing by every Cirrus SF50, from open ADS-B data. Aircraft are listed by tail number.">
+<meta name="description" content="Stabilized-approach scores for every landing by every Cirrus SF50, SR20, SR22, Pilatus PC-12 and TBM, from open ADS-B data. Aircraft are listed by tail number.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet">
 <base href="/">
@@ -11,9 +11,10 @@
 </head><body><div class="wrap">
 <header>
  <div>
-  <h1 id="title"><a href="./" id="home-link">Score my landing</a><small id="sum">Stabilized-approach scores for every SF50 landing, from open ADS-B data.</small></h1>
+  <h1 id="title"><a href="./" id="home-link">Score my landing</a><small id="sum">Stabilized-approach scores for every landing, from open ADS-B data.</small></h1>
+  <nav class="types" id="types" aria-label="Aircraft type" hidden></nav>
   <form class="search" id="search" autocomplete="off">
-   <input id="q" name="q" placeholder="N123AB or sf50-…" aria-label="Tail number or aircraft ID" spellcheck="false" maxlength="16">
+   <input id="q" name="q" placeholder="Tail number" aria-label="Tail number or aircraft ID" spellcheck="false" maxlength="16">
    <button id="go" type="submit">Find aircraft</button>
   </form>
  </div>

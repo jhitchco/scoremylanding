@@ -39,7 +39,7 @@ class Run(unittest.TestCase):
         self.s3 = FakeS3()
         self.s3.objects["state/meta/days.json"] = b"{}"
         self.s3.objects["state/state/old.bin"] = b"old"
-        self.s3.objects["staging/ac/stale.json"] = b"x"
+        self.s3.objects["staging/SF50/ac/stale.json"] = b"x"
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.env = {"SML_DATA": os.path.join(tmp.name, "data"), "SML_CACHE": os.path.join(tmp.name, "cache")}
@@ -52,7 +52,10 @@ class Run(unittest.TestCase):
             if step == "collect":
                 data = cmd[cmd.index("--data") + 1]
                 write(data, "state/new.bin", "new")
-                write(data, "public/fleet.json", "{}")
+                for t in cmd[cmd.index("--type") + 1].split(","):
+                    write(data, f"public/{t}/fleet.json", "{}")
+            if step == "privacy_check" and cmd[cmd.index("--type") + 1] in fail:
+                return 1
             return 1 if step in fail else 0
         return run
 
@@ -60,23 +63,33 @@ class Run(unittest.TestCase):
         self.assertEqual(railway.run_once(self.env, self.s3, "b", self.runner()), 0)
         self.assertEqual(self.calls, ["collect", "summarize", "privacy_check"])  # SML_NOTIFY unset
         self.assertEqual(self.s3.objects["state/state/new.bin"], b"new")
-        self.assertEqual(self.s3.uploads[-1], "staging/publish.json")
-        self.assertIn("at", json.loads(self.s3.objects["staging/publish.json"]))
-        self.assertNotIn("staging/ac/stale.json", self.s3.objects)
+        self.assertEqual(self.s3.uploads[-1], "staging/SF50/publish.json")
+        self.assertIn("at", json.loads(self.s3.objects["staging/SF50/publish.json"]))
+        self.assertNotIn("staging/SF50/ac/stale.json", self.s3.objects)
         self.assertFalse(any(k.startswith("public/") for k in self.s3.objects))
 
     def test_gate_fails_state_saved_nothing_published(self):
         self.assertEqual(railway.run_once({**self.env, "SML_NOTIFY": "1"}, self.s3, "b", self.runner({"privacy_check"})), 1)
         self.assertNotIn("notify", self.calls)
         self.assertEqual(self.s3.objects["state/state/new.bin"], b"new")
-        self.assertNotIn("staging/publish.json", self.s3.objects)
-        self.assertIn("staging/ac/stale.json", self.s3.objects)
+        self.assertNotIn("staging/SF50/publish.json", self.s3.objects)
+        self.assertIn("staging/SF50/ac/stale.json", self.s3.objects)
 
     def test_notify_runs_before_state_push_and_its_failure_still_publishes(self):
         env = {**self.env, "SML_NOTIFY": "1", "SML_PUBLISH_PREFIX": "public/"}
         self.assertEqual(railway.run_once(env, self.s3, "b", self.runner({"notify"})), 0)
         self.assertEqual(self.calls[-1], "notify")
-        self.assertEqual(self.s3.uploads[-1], "public/publish.json")
+        self.assertEqual(self.s3.uploads[-1], "public/SF50/publish.json")
+
+    def test_several_types_own_state_prefix_and_one_failing_gate(self):
+        self.s3.objects["more/meta/days.json"] = b"{}"
+        env = {**self.env, "SML_TYPE": "SR20,SR22", "SML_STATE_PREFIX": "more/", "SML_PRUNE_RAW": "1"}
+        self.assertEqual(railway.run_once(env, self.s3, "b", self.runner({"SR22"})), 1)
+        self.assertEqual(self.s3.objects["more/state/new.bin"], b"new")
+        self.assertNotIn("state/state/new.bin", self.s3.objects)  # the SF50 collector's state untouched
+        self.assertIn("staging/SR20/publish.json", self.s3.objects)
+        self.assertNotIn("staging/SR22/publish.json", self.s3.objects)
+        self.assertIn("staging/SF50/ac/stale.json", self.s3.objects)  # another type's files left alone
 
     def test_collect_failure_saves_nothing(self):
         self.assertEqual(railway.run_once(self.env, self.s3, "b", self.runner({"collect"})), 1)

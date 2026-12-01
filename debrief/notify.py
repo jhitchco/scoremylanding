@@ -25,7 +25,7 @@ import time
 
 from . import aircraft, alerts, anon, bucket, mail, owners
 from .collect import load_state
-from .fleet import fleet_registry
+from .fleet import fleet_types
 
 RECENT_S = 4 * 86400          # never mail anything older than this
 FIRST_LOOKBACK_S = 36 * 3600  # a new subscriber gets the last day and a half
@@ -101,19 +101,23 @@ def main(argv=None):
     key = anon.secret(a.data)
     now = a.now or time.time()
     tz = os.environ.get("NOTIFY_TZ") or "America/New_York"
-    by_tail = {t.upper(): h for h, t in fleet_registry(a.cache, a.type).items()}
+    types = aircraft.types_arg(a.type)
+    by_tail = {t.upper(): (h, typ) for h, (t, typ) in fleet_types(a.cache, types).items()}
     sent_base = os.path.join(a.data, "state", "notify")
     sent = anon.read_obj(key, sent_base) or {}
-    ac = aircraft.info(a.type.upper())
-    fleet = os.path.join(a.data, "public", "fleet.json")
-    n_mail = 0
+    n_mail = other = 0
     for sub in subs:
         tail = sub["tail"]
-        hex_ = by_tail.get(tail) or by_tail.get(tail.lstrip("N")) or by_tail.get("N" + tail.lstrip("N"))
-        if not hex_:
-            print("post-flight email: a subscribed tail isn't in the registry")
+        hit = by_tail.get(tail) or by_tail.get("N" + tail.lstrip("N"))
+        if not hit:  # another collector's type, or not in the registry
+            other += 1
             continue
-        pid = anon.pseudonym(key, hex_, a.type.upper())
+        hex_, typ = hit
+        ac = aircraft.info(typ)
+        fleet = os.path.join(a.data, "public", typ, "fleet.json")
+        if not os.path.exists(fleet):
+            fleet = os.path.join(a.data, "public", "fleet.json")
+        pid = anon.pseudonym(key, hex_, typ)
         rec = load_state(key, a.data, pid)
         if not rec:
             continue

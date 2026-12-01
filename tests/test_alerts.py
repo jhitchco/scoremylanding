@@ -64,12 +64,14 @@ class Server(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         out = Path(tmp.name)
-        (out / "index.json").write_text(json.dumps({"aircraft": [
+        (out / "SF50").mkdir()
+        (out / "SF50" / "index.json").write_text(json.dumps({"aircraft": [
             {"pid": "sf50-1", "tail": "N623EB", "restricted": False},
             {"pid": "sf50-2", "restricted": True}]}))
         self.s3 = FakeS3()
         self.sent = []
         patches = [mock.patch.object(srv, "OUT_DIR", out), mock.patch.object(srv, "_store", {"s3": (self.s3, "b")}),
+                   mock.patch.object(srv, "_catalog", {}),
                    mock.patch.object(srv, "_hits", srv.defaultdict(srv.deque)),
                    mock.patch.object(srv.bucket, "configured", return_value=True),
                    mock.patch.object(srv.mail, "config", return_value={"live": True}),

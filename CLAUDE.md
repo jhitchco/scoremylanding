@@ -32,8 +32,13 @@ He works on Windows PowerShell 5.1: give him `;` between commands, never `&&`.
 - Run `python -m unittest discover -s tests` and `node tests/score.test.js` before committing (`pip install -r requirements.txt` first; without fastapi the server tests skip).
 - Work in the Score My Landing Queue in Notion: one branch per ticket (`sml-<n>-slug`), PR into main, Jeremy merges.
 
+## Aircraft types (SML-7)
+- Types on the site: SF50, SR20, SR22, SR22T, PC12, TBM (`aircraft.SCORED` holds the FAA registry match rules; the FAA lists every TBM as "TBM 700", and the manufacturer rule keeps Grumman's TBM-3 out). Ids are `<type>-<hmac>` (`sr22t-1a2b3c4d`).
+- Two collectors: `collector` (SF50, state under `state/`, since 2025-10-13) and `collector-more` (the rest, `SML_STATE_PREFIX=state-more/`, since 2026-09-01, `SML_PRUNE_RAW=1` deletes raw tracks once a day and the next are scored). One run reads each ADS-B day once for all its types.
+- Each type publishes to `public/<TYPE>/` with its own `publish.json`; the web service syncs only the types whose marker changed into `data/<TYPE>/`, writes `data/types.json` and keeps a tail lookup across types (`/api/find?q=`).
+- Site: type switcher (`?type=SR22`); an aircraft's type comes from its id prefix or `/api/find`.
+
 ## Ideas not built yet
 - Non-US SF50s (needs a type lookup beyond the FAA registry, e.g. the tar1090 aircraft database).
-- Other types (`--type` works if aircraft.py has a Vref table), with a type switcher on the site.
 - Baro altitude plus METAR altimeter as the touchdown reference when coverage ends early.
 - Avionics data-log import for real IAS, flaps and gear.

@@ -96,7 +96,7 @@ def pull(s3, bucket, prefix, dest, workers=16):
     return len(jobs)
 
 
-def push(s3, bucket, src, prefix, delete=False, last=None):
+def push(s3, bucket, src, prefix, delete=False, last=None, workers=16):
     """Upload every file in src under prefix. Returns (uploaded, deleted).
 
     delete=True also removes keys under prefix that no longer exist locally (a mirror).
@@ -108,9 +108,14 @@ def push(s3, bucket, src, prefix, delete=False, last=None):
     files = _local_files(src)
     if delete and not files:
         raise ValueError(f"refusing to mirror an empty folder onto {prefix!r}")
-    order = sorted(k for k in files if k != last) + ([last] if last in files else [])
-    for rel in order:
-        _retry(s3.upload_file, files[rel], bucket, prefix + rel)
+    from concurrent.futures import ThreadPoolExecutor
+    order = sorted(k for k in files if k != last)
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        for f in [ex.submit(_retry, s3.upload_file, files[rel], bucket, prefix + rel) for rel in order]:
+            f.result()
+    if last in files:  # the marker only after everything else is up
+        _retry(s3.upload_file, files[last], bucket, prefix + last)
+        order.append(last)
     deleted = 0
     if delete:
         stale = [k for k in list_keys(s3, bucket, prefix) if k[len(prefix):] not in files]

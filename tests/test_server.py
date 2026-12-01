@@ -1,6 +1,8 @@
+import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 try:
     from fastapi import HTTPException
@@ -63,6 +65,47 @@ class Sync(unittest.TestCase):
         self.s3.objects["public/fleet.json"] = b"changed without a new marker"
         self.assertEqual(srv.sync_public(self.s3, "b", self.out, "public/", m1), m1)
         self.assertEqual(self.read("fleet.json"), "v1")
+
+
+@unittest.skipIf(srv is None, "fastapi not installed")
+class Types(unittest.TestCase):
+    """SML-7: one folder and marker per type, a catalog across types."""
+
+    def setUp(self):
+        self.s3 = FakeS3()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = os.path.join(tmp.name, "out")
+        os.makedirs(self.out)
+        p = mock.patch.object(srv, "_catalog", {})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def publish(self, t, aircraft, at):
+        self.s3.objects[f"public/{t}/index.json"] = json.dumps({"meta": {"landings": 9}, "aircraft": aircraft}).encode()
+        self.s3.objects[f"public/{t}/publish.json"] = json.dumps({"at": at}).encode()
+
+    def test_syncs_each_type_and_finds_tails_across_them(self):
+        self.publish("SF50", [{"pid": "sf50-aaaaaaaa", "tail": "N31SF", "n": 3}], 1)
+        self.publish("SR22", [{"pid": "sr22-bbbbbbbb", "tail": "N22XY", "n": 0},
+                              {"pid": "sr22-cccccccc", "restricted": True, "n": 2}], 1)
+        last = srv.sync_types(self.s3, "b", self.out, "public/", {})
+        self.assertEqual(sorted(last), ["SF50", "SR22"])
+        types = json.load(open(os.path.join(self.out, "types.json")))["types"]
+        self.assertEqual([(t["type"], t["aircraft"]) for t in types], [("SF50", 1), ("SR22", 1)])
+        self.assertEqual(srv.find("n22xy"), {"pid": "sr22-bbbbbbbb", "tail": "N22XY", "type": "SR22"})
+        self.assertEqual(srv.find("sr22-cccccccc")["type"], "SR22")
+        with self.assertRaises(HTTPException):
+            srv.find("N99ZZ")
+
+    def test_only_a_changed_type_is_downloaded_again(self):
+        self.publish("SF50", [{"pid": "sf50-aaaaaaaa", "tail": "N31SF", "n": 3}], 1)
+        last = srv.sync_types(self.s3, "b", self.out, "public/", {})
+        self.s3.objects["public/SF50/index.json"] = b"changed without a new marker"
+        self.publish("SR20", [{"pid": "sr20-dddddddd", "tail": "N20AB", "n": 1}], 2)
+        last = srv.sync_types(self.s3, "b", self.out, "public/", last)
+        self.assertIn("N31SF", open(os.path.join(self.out, "SF50", "index.json")).read())
+        self.assertEqual(srv.find("N20AB")["type"], "SR20")
 
 
 if __name__ == "__main__":

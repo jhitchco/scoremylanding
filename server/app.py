@@ -35,7 +35,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 from fastapi.staticfiles import StaticFiles
 
-from debrief import alerts, bucket, mail, nnumber
+from debrief import aircraft, alerts, bucket, mail, nnumber
 from debrief import fleet as fleet_mod
 from debrief.__main__ import main as score_tails
 from debrief.pipeline import run
@@ -91,15 +91,10 @@ def _bucket():
 
 def _aircraft(ac):
     """The published index entry for a tail or id, if it may have alerts (has a public tail)."""
-    try:
-        idx = json.loads((OUT_DIR / "index.json").read_text())
-    except (OSError, ValueError):
-        return None
-    ac = (ac or "").strip().upper()
-    for e in idx.get("aircraft", []):
-        if e.get("tail") and not e.get("restricted") and ac in (e["tail"].upper(), e["pid"].upper()):
-            return e
-    return None
+    if not _catalog:
+        write_catalog(OUT_DIR)
+    e = _catalog.get((ac or "").strip().upper())
+    return e if e and e.get("tail") and not e.get("restricted") else None
 
 
 class Signup(BaseModel):
@@ -286,18 +281,73 @@ def sync_public(s3, bucket_name, out_dir, prefix, last_marker):
     return marker
 
 
+_catalog = {}  # TAIL or pid -> index entry plus its type, across every published type
+
+
+def sync_types(s3, bucket_name, out_dir, prefix, last):
+    """SML-7: each type publishes to <prefix><TYPE>/ with its own marker. Sync the types
+    whose marker changed into out_dir/<TYPE>, then rebuild the catalog. Returns the
+    markers seen ({type: marker})."""
+    seen, changed = dict(last), False
+    for t in aircraft.SCORED:
+        m = sync_public(s3, bucket_name, Path(out_dir) / t, f"{prefix}{t}/", last.get(t))
+        if m is not None and m != last.get(t):
+            seen[t], changed = m, True
+    if changed or not _catalog:
+        write_catalog(out_dir)
+    return seen
+
+
+def write_catalog(out_dir):
+    """types.json (the site's type switcher) and the in-memory tail lookup."""
+    out_dir, types, cat = Path(out_dir), [], {}
+    for t in aircraft.SCORED:
+        try:
+            idx = json.loads((out_dir / t / "index.json").read_text())
+        except (OSError, ValueError):
+            continue
+        ac = idx.get("aircraft", [])
+        types.append({"type": t, "desc": aircraft.info(t).get("desc") or t, "prefix": t.lower(),
+                      "aircraft": sum(1 for e in ac if e.get("n")), "landings": idx.get("meta", {}).get("landings", 0)})
+        for e in ac:
+            e = dict(e, type=t)
+            cat[e["pid"].upper()] = e
+            if e.get("tail"):
+                cat[e["tail"].upper()] = e
+    tmp = out_dir / "types.json.tmp"
+    tmp.write_text(json.dumps({"types": types}, separators=(",", ":")))
+    os.replace(tmp, out_dir / "types.json")
+    _catalog.clear()
+    _catalog.update(cat)
+    return types
+
+
+@app.get("/api/find")
+def find(q: str = ""):
+    """Which type and id a tail (or id) is published under, across every type."""
+    if not _catalog:
+        write_catalog(OUT_DIR)
+    e = _catalog.get(q.strip().upper())
+    if not e:
+        raise HTTPException(404, "Not found")
+    return {"pid": e["pid"], "tail": e.get("tail"), "type": e["type"]}
+
+
 def _sync_loop():
     s3, name = bucket.client()
-    last = None
+    last = {}
     while True:
         try:
-            last = sync_public(s3, name, OUT_DIR, PUBLIC_PREFIX, last)
+            last = sync_types(s3, name, OUT_DIR, PUBLIC_PREFIX, last)
             _status["last_sync"] = int(time.time())
-            if last:
+            ats = []
+            for m in last.values():
                 try:
-                    _status["published"] = json.loads(last).get("at")
-                except ValueError:
+                    ats.append(json.loads(m).get("at"))
+                except (ValueError, TypeError):
                     pass
+            if ats:
+                _status["published"] = max(a for a in ats if a)
         except Exception:
             log.exception("sync failed")
         time.sleep(SYNC_MINUTES * 60)

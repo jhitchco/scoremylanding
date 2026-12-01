@@ -9,8 +9,12 @@ Replaces .github/workflows/collect.yml. In order:
   4. Post-flight emails, only if the gate passed and SML_NOTIFY=1 (never fails the run).
   5. Push the state back. As on Actions, state is saved even when the gate fails, so hours
      of collection are never thrown away.
-  6. Only if the gate passed: mirror data/public to SML_PUBLISH_PREFIX, publish.json last,
-     which is the marker the web service waits for.
+  6. Only if the gate passed: mirror each type's data/public/<TYPE> to
+     SML_PUBLISH_PREFIX<TYPE>/, publish.json last, the marker the web service waits for.
+
+SML-7: SML_TYPE may list several types (SR20,SR22,...). One run reads each ADS-B day
+once for all of them. A second collector service keeps its own state under its own
+SML_STATE_PREFIX, so the two never touch each other's files.
 
 Variables: the Bucket's BUCKET/ENDPOINT/REGION/ACCESS_KEY_ID/SECRET_ACCESS_KEY,
 SML_PUBLISH_PREFIX (default staging/; Railway sets public/), SML_PRIORITY_DAYS, SML_NOTIFY, SML_MAX_DAYS,
@@ -28,7 +32,7 @@ import time
 from . import bucket
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATE_PREFIX = "state/"
+STATE_PREFIX = "state/"  # the default; SML_STATE_PREFIX overrides it
 STATE_DIRS = ("state", "meta")  # under the data folder; public/ is rebuilt every run
 MARKER = "publish.json"
 
@@ -45,6 +49,8 @@ def _settings(env):
         "publish": env.get("SML_PUBLISH_PREFIX", "staging/"),
         "notify": env.get("SML_NOTIFY") == "1",
         "allow_empty": env.get("SML_ALLOW_EMPTY_STATE") == "1",
+        "state": env.get("SML_STATE_PREFIX", STATE_PREFIX),
+        "prune": env.get("SML_PRUNE_RAW") == "1",
     }
 
 
@@ -61,42 +67,54 @@ def run_once(env, s3, bucket_name, runner=_run):
     os.makedirs(data)
     os.makedirs(cache, exist_ok=True)
 
-    pulled = bucket.pull(s3, bucket_name, STATE_PREFIX, data)
-    print(f"state: pulled {pulled} files from {STATE_PREFIX}")
+    state = cfg["state"]
+    types = [t.strip().upper() for t in cfg["type"].split(",") if t.strip()]
+    pulled = bucket.pull(s3, bucket_name, state, data)
+    print(f"state: pulled {pulled} files from {state}")
     if not pulled and not cfg["allow_empty"]:
         # Starting from nothing would re-collect every day and publish a near-empty site.
         print("no state in the Bucket: run tools/import_data_branch.py first (or set SML_ALLOW_EMPTY_STATE=1)")
         return 1
 
     py, public = sys.executable, os.path.join(data, "public")
-    rc = runner([py, "-m", "debrief.collect", "--type", cfg["type"], "--data", data, "--cache", cache,
-                 "--since", cfg["since"], "--max-days", cfg["max_days"], "--max-minutes", cfg["max_minutes"]])
+    rc = runner([py, "-m", "debrief.collect", "--type", ",".join(types), "--data", data, "--cache", cache,
+                 "--since", cfg["since"], "--max-days", cfg["max_days"], "--max-minutes", cfg["max_minutes"],
+                 "--by-type"] + (["--prune-raw"] if cfg["prune"] else []))
     if rc != 0:
         print(f"collect failed ({rc}): state not saved, nothing published")
         return 1
 
-    gate = runner(["node", os.path.join(ROOT, "tools", "summarize.js"), public]) == 0
-    gate = gate and runner([py, os.path.join(ROOT, "tools", "privacy_check.py"), public,
-                            "--type", cfg["type"], "--cache", cache]) == 0
+    passed = []
+    for t in types:
+        pub = os.path.join(public, t)
+        ok = runner(["node", os.path.join(ROOT, "tools", "summarize.js"), pub]) == 0
+        ok = ok and runner([py, os.path.join(ROOT, "tools", "privacy_check.py"), pub,
+                            "--type", t, "--cache", cache]) == 0
+        if ok:
+            passed.append(t)
+        else:
+            print(f"{t}: summary or privacy gate failed; not published")
 
-    if gate and cfg["notify"]:
-        if runner([py, "-m", "debrief.notify", "--type", cfg["type"], "--data", data, "--cache", cache,
+    if passed and cfg["notify"]:
+        if runner([py, "-m", "debrief.notify", "--type", ",".join(passed), "--data", data, "--cache", cache,
                    "--out", "/tmp/notify_out"]) != 0:
             print("post-flight email step failed; continuing")
 
     for d in STATE_DIRS:
         src = os.path.join(data, d)
         if os.path.isdir(src):
-            n, _ = bucket.push(s3, bucket_name, src, STATE_PREFIX + d + "/")
-            print(f"state: pushed {n} files to {STATE_PREFIX}{d}/")
+            n, _ = bucket.push(s3, bucket_name, src, state + d + "/")
+            print(f"state: pushed {n} files to {state}{d}/")
 
-    if not gate:
-        print("summary or privacy gate failed: state saved, nothing published")
+    for t in passed:
+        pub = os.path.join(public, t)
+        with open(os.path.join(pub, MARKER), "w") as f:
+            json.dump({"at": int(time.time())}, f)
+        n, gone = bucket.push(s3, bucket_name, pub, cfg["publish"] + t + "/", delete=True, last=MARKER)
+        print(f"published {n} files to {cfg['publish']}{t}/ ({gone} removed)")
+    if len(passed) < len(types):
+        print("state saved; some types not published")
         return 1
-    with open(os.path.join(public, MARKER), "w") as f:
-        json.dump({"at": int(time.time())}, f)
-    n, gone = bucket.push(s3, bucket_name, public, cfg["publish"], delete=True, last=MARKER)
-    print(f"published {n} files to {cfg['publish']} ({gone} removed)")
     return 0
 
 

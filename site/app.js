@@ -1,7 +1,8 @@
 // Score my landing: fleet leaderboard + per-aircraft debrief.
-// Data: data/fleet.json, data/index.json (tails, except LADD/PIA aircraft), data/ac/<pid>.json.
+// Data, per type (SML-7): data/<TYPE>/fleet.json, index.json (tails, except LADD/PIA aircraft),
+// ac/<pid>.json; data/types.json lists the types. Without types.json, the old flat data/ layout.
 // Server mode (Docker) also answers api/debrief/<tail> with full, non-anonymized data.
-let FLEET=null, NAMES=null, D=null, vref=81, sel=null, sortBy='score', sortDir=-1, trendWin=90;
+let TYPES=null, CUR=null, FLEET=null, NAMES=null, D=null, vref=81, sel=null, sortBy='score', sortDir=-1, trendWin=90;
 const $=id=>document.getElementById(id);
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -14,6 +15,24 @@ const fmtM=l=>dateOf(l).toLocaleDateString('en-US',{month:'long',year:'numeric',
 const fmtT=l=>l.t?new Date(l.t*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZoneName:'short'}):null;
 const nameOf=pid=>NAMES&&NAMES[pid]?NAMES[pid]:null;
 async function getJSON(url){const r=await fetch(url,{cache:'no-cache'}); if(!r.ok) throw new Error(r.status); return r.json()}
+const dataDir=t=>t?`data/${t}/`:'data/';
+const typeOfPid=pid=>{const p=String(pid).split('-')[0].toLowerCase(); const t=TYPES&&TYPES.find(x=>x.prefix===p); return t?t.type:null};
+async function useType(t){ // load one type's fleet and names; no-op if already current
+ if(TYPES&&!TYPES.find(x=>x.type===t)) t=TYPES[0].type;
+ if(FLEET&&t===CUR) return;
+ CUR=t; FLEET=null; NAMES=null;
+ try{FLEET=await getJSON(dataDir(t)+'fleet.json')}catch(e){FLEET=null}
+ if(FLEET){const v=FLEET.meta.vref; vref=+(store.get('sml_vref_'+(t||''))||(t==='SF50'||!t?store.get('sml_vref'):null)||v.default); if(!FLEET.vrefs.includes(vref)) vref=v.default;
+  Object.assign($('vref'),{min:v.vref[0],max:v.vref[1],value:vref})}
+ try{const ix=await getJSON(dataDir(t)+'index.json'); NAMES=Object.fromEntries(ix.aircraft.filter(a=>a.tail).map(a=>[a.pid,a.tail]))}catch(e){NAMES=null}
+ renderTypes(); renderMethod();
+}
+function renderTypes(){
+ const nav=$('types'); if(!TYPES||TYPES.length<2){nav.hidden=true;return}
+ nav.hidden=false;
+ nav.innerHTML=TYPES.map(t=>`<a href="/?type=${t.type}" data-type="${t.type}" aria-current="${t.type===CUR}" title="${esc(t.desc)}: ${t.aircraft.toLocaleString()} aircraft">${esc(t.type)}</a>`).join('');
+ nav.querySelectorAll('a').forEach(a=>a.onclick=e=>{e.preventDefault(); history.pushState(null,'','/?type='+a.dataset.type); route()});
+}
 
 // ---------------------------------------------------------------- home: leaderboard
 function vi(){return FLEET.vrefs.indexOf(vref)}
@@ -277,7 +296,8 @@ function parsePath(){ // /TAIL or /TAIL/date/slug -> {ac, slug}
  const p=location.pathname.split('/').filter(Boolean).map(decodeURIComponent);
  return p.length?{ac:p[0],slug:p.length>=3?p.slice(1).join('/'):null}:{}}
 async function loadAircraft(pid){
- const doc=await getJSON(`data/ac/${encodeURIComponent(pid)}.json`);
+ const t=typeOfPid(pid); if(TYPES&&t) await useType(t);
+ const doc=await getJSON(`${dataDir(TYPES?t:null)}ac/${encodeURIComponent(pid)}.json`);
  return doc;
 }
 function fromApi(r){ // server mode: full data for a tail
@@ -291,7 +311,8 @@ async function open(q){
 }
 async function showAircraft(q){
  q=q.trim(); let pid=q.toLowerCase(), doc=null;
- if(NAMES&&!/^[a-z0-9]+-[0-9a-f]{8}$/.test(pid)){const hit=Object.entries(NAMES).find(([p,t])=>t&&t.toUpperCase()===q.toUpperCase()); if(hit) pid=hit[0]}
+ if(NAMES&&!/^[a-z0-9]+-[0-9a-f]{8}$/.test(pid)){const hit=Object.entries(NAMES).find(([p,t])=>t&&t.toUpperCase()===q.toUpperCase()); if(hit) pid=hit[0]
+  else if(TYPES){try{pid=(await getJSON(`api/find?q=${encodeURIComponent(q)}`)).pid}catch(e){}}}
  status(`<h2>Loading ${esc(q)}…</h2>`);
  try{doc=await loadAircraft(pid)}catch(e){
   try{doc=fromApi(await getJSON(`api/debrief/${encodeURIComponent(q)}`))}catch(e2){}
@@ -307,6 +328,7 @@ async function showAircraft(q){
  $('ownlbl').textContent=D.ownerSince?`Include earlier owners (before ${fmtD({d:D.ownerSince})})`:'Include earlier owners';
  status(''); $('home').hidden=true; $('report').hidden=false;
  if(!D.landings.length){status(`<h2>${esc(D.tail||D.pid)}: no complete landings yet</h2>`);$('report').hidden=true;return}
+ const back=document.querySelector('#report .back'); if(back) back.href=TYPES&&CUR?'/?type='+CUR:'./';
  setupAlerts(); renderUn(); renderAll();
 }
 function setupAlerts(){
@@ -517,20 +539,20 @@ function status(h){$('status').innerHTML=h}
 async function route(){
  const p=new URLSearchParams(location.search), ac=p.get('ac')||p.get('tail')||parsePath().ac;
  if(ac){await showAircraft(ac)}
- else{ $('report').hidden=true; D=null; $('ownwrap').hidden=true; $('title').firstChild.textContent='Score my landing';
+ else{ if(TYPES){const w=(p.get('type')||'').toUpperCase(); await useType(TYPES.find(t=>t.type===w)?w:(CUR||TYPES[0].type))}
+  $('report').hidden=true; D=null; $('ownwrap').hidden=true; $('title').firstChild.textContent='Score my landing';
   if(FLEET){status('');$('home').hidden=false;const t=p.get('tab');setTab(['ga','gust','rwy'].includes(t)?t:'board',false);renderHome()}
   else status('<h2>No fleet data yet</h2><p>The collector publishes here after its first run.</p>') }
  renderAll();
 }
 async function init(){
- try{FLEET=await getJSON('data/fleet.json')}catch(e){FLEET=null}
- if(FLEET){const v=FLEET.meta.vref; vref=+(store.get('sml_vref')||v.default); if(!FLEET.vrefs.includes(vref)) vref=v.default;
-  Object.assign($('vref'),{min:v.vref[0],max:v.vref[1],value:vref})}
- try{const ix=await getJSON('data/index.json'); NAMES=Object.fromEntries(ix.aircraft.filter(a=>a.tail).map(a=>[a.pid,a.tail]))}catch(e){NAMES=null}
+ try{TYPES=(await getJSON('data/types.json')).types; if(!TYPES.length) TYPES=null}catch(e){TYPES=null}
+ const want=new URLSearchParams(location.search).get('type');
+ await useType(TYPES?((want&&TYPES.find(t=>t.type===want.toUpperCase()))||TYPES[0]).type:null);
  store.del('sml_secret'); // left over from the owner unlock, which is gone
  renderMethod(); await route();
 }
-$('vref').oninput=e=>{vref=+e.target.value;store.set('sml_vref',vref);renderAll()};
+$('vref').oninput=e=>{vref=+e.target.value;store.set('sml_vref_'+(CUR||''),vref);renderAll()};
 $('own').onchange=()=>{const L=set();if(!L.find(l=>l.id===sel))sel=L[0]&&L[0].id;renderAll()};
 $('search').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim(); if(q) open(q)};
 window.onpopstate=()=>route();

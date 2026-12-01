@@ -11,6 +11,7 @@ import io
 import json
 import os
 import random
+import re
 import sys
 import time
 import urllib.request
@@ -38,20 +39,39 @@ def fleet_hexes(cache_dir, model):
     return sorted(fleet_registry(cache_dir, model))
 
 
-def fleet_registry(cache_dir, model):
-    """{icao_hex: tail} for every valid US registration whose FAA model name matches."""
+def _matches(type_code, mfr, model):
+    """Does an ACFTREF row (manufacturer, model) belong to this type? Site types use the
+    aircraft.SCORED rules; anything else matches the FAA model name exactly."""
+    from .aircraft import SCORED
+    rules = SCORED.get(type_code.upper())
+    if rules is None:
+        return model == type_code.upper()
+    return any(mfr.startswith(p) and re.fullmatch(rx, model) for p, rx in rules)
+
+
+def fleet_types(cache_dir, types):
+    """{icao_hex: (tail, type)} for every valid US registration of any of these types."""
     z = faa_registry(cache_dir)
-    codes = set()
+    codes = {}
     with z.open("ACFTREF.txt") as f:
         for r in csv.reader(io.TextIOWrapper(f, encoding="utf-8-sig")):
-            if len(r) > 2 and r[2].strip().upper() == model.upper():
-                codes.add(r[0].strip())
+            if len(r) > 2:
+                mfr, model = r[1].strip().upper(), r[2].strip().upper()
+                for t in types:
+                    if _matches(t, mfr, model):
+                        codes[r[0].strip()] = t.upper()
+                        break
     out = {}
     with z.open("MASTER.txt") as f:
         for r in csv.reader(io.TextIOWrapper(f, encoding="utf-8-sig")):
             if len(r) > 33 and r[2].strip() in codes and r[20].strip() == "V" and r[33].strip():
-                out[r[33].strip().lower()] = "N" + r[0].strip()
+                out[r[33].strip().lower()] = ("N" + r[0].strip(), codes[r[2].strip()])
     return out
+
+
+def fleet_registry(cache_dir, model):
+    """{icao_hex: tail} for every valid US registration of one type."""
+    return {h: t for h, (t, _) in fleet_types(cache_dir, [model]).items()}
 
 
 def anonymize(landings, idx):
