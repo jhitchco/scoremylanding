@@ -21,6 +21,7 @@ import os
 import shutil
 import statistics
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 
 from . import aircraft, anon, owners
@@ -136,6 +137,9 @@ def _owner_index(rec, owner):
     return owners.index(owner)
 
 
+WORKERS = int(os.environ.get("SML_WORKERS") or 8)  # aircraft analyzed at once
+
+
 def collect_day(key, day, reg, type_code, data_dir, cache_dir, geoid, log=print):
     raw_dir = os.path.join(cache_dir, "lol")
     tag, found = ingest_day(day, list(reg), raw_dir, log=log)
@@ -145,10 +149,11 @@ def collect_day(key, day, reg, type_code, data_dir, cache_dir, geoid, log=print)
     t0 = dt.datetime.combine(day, dt.time(), dt.timezone.utc).timestamp()
     window = (t0, t0 + 86400)
     stats = {"tag": tag, "aircraft": found, "landings": 0, "go_arounds": 0, "lowcov": 0, "at": int(time.time()), "v": ANALYSIS_VERSION}
-    for path in sorted(glob.glob(os.path.join(raw_dir, "*", f"{day}.json"))):
+
+    def work(path):
+        """Read and analyze one aircraft's day. Runs on several threads: it waits on
+        weather requests, and it touches nothing shared but the read-only airport table."""
         hex_ = os.path.basename(os.path.dirname(path))
-        if hex_ not in reg:
-            continue
         days = []
         prev = os.path.join(raw_dir, hex_, f"{day - dt.timedelta(days=1)}.json")
         if os.path.exists(prev):  # approaches that started before 00:00Z
@@ -157,8 +162,18 @@ def collect_day(key, day, reg, type_code, data_dir, cache_dir, geoid, log=print)
         pts, meta = flatten([d for d in days if d])
         pts = [p for p in pts if p["t"] >= t0 - 3600]
         if not pts:
-            continue
+            return None
         landings, gas, gaps, _ = analyze(pts, db, cache_dir, log=lambda *a: None, geoid_table=geoid, window=window)
+        return hex_, days[-1].get("dbFlags", 0), meta, landings, gas, gaps
+
+    paths = [p for p in sorted(glob.glob(os.path.join(raw_dir, "*", f"{day}.json")))
+             if os.path.basename(os.path.dirname(p)) in reg]
+    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        results = list(ex.map(work, paths))
+    for res in results:
+        if res is None:
+            continue
+        hex_, db_flags, meta, landings, gas, gaps = res
         tail, t_code = reg[hex_] if isinstance(reg[hex_], tuple) else (reg[hex_], type_code)
         pid = anon.pseudonym(key, hex_, t_code)
         rec = load_state(key, data_dir, pid)
@@ -169,7 +184,7 @@ def collect_day(key, day, reg, type_code, data_dir, cache_dir, geoid, log=print)
         for k in ("landings", "go_arounds", "unscored"):
             rec[k] = {i: e for i, e in rec.get(k, {}).items() if not window[0] <= e["t"] < window[1]}
         rec["tail"] = tail
-        rec["db_flags"] = days[-1].get("dbFlags", 0)
+        rec["db_flags"] = db_flags
         rec["desc"] = meta.get("desc")
         rec["year"] = meta.get("year")
         for L in landings:
