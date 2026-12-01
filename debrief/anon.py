@@ -5,10 +5,9 @@ plain hash, because there are only a few hundred tails per type and an unkeyed h
 be reversed by hashing them all. The site shows the tail for most aircraft (SML-8), but
 LADD/PIA aircraft are still published only under this id.
 
-The key lives with the private state in the Bucket (data/meta/key). The first run after
-SML-8 takes it from SML_SECRET, the old GitHub Actions secret, so ids and links stay the
-same; after that SML_SECRET is never needed. seal/unseal remain only to read the old
-encrypted state once (tools/migrate_plain_state.py).
+The key lives with the private state in the Bucket (data/meta/key), so ids and links stay
+the same from run to run. unseal remains only so an old sealed .bin (pre-SML-8 state) can
+still be read if one turns up.
 """
 
 import base64
@@ -27,17 +26,15 @@ def key_path(data_dir):
 
 
 def secret(data_dir="data", env=None):
-    """The id key: data/meta/key, else SML_SECRET (saved to data/meta/key for next time)."""
+    """The id key from data/meta/key. SML_NEW_KEY=1 makes one for a fresh local setup."""
     env = os.environ if env is None else env
     path = key_path(data_dir)
     if os.path.exists(path):
         with open(path) as f:
             return f.read().strip().encode()
-    s = (env.get("SML_SECRET") or "").strip()
-    if env.get("SML_NEW_KEY") == "1" and not s:  # a fresh local setup with no history
-        s = base64.urlsafe_b64encode(os.urandom(24)).decode()
-    if not s:
-        raise SystemExit(f"no id key at {path}: run tools/migrate_plain_state.py (or set SML_SECRET once)")
+    if env.get("SML_NEW_KEY") != "1":
+        raise SystemExit(f"no id key at {path}: pull state/ from the Bucket first (or SML_NEW_KEY=1 for a fresh local setup)")
+    s = base64.urlsafe_b64encode(os.urandom(24)).decode()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(s)

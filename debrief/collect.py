@@ -1,6 +1,6 @@
 """Fleet collector: score every landing by every aircraft of a type, day by day.
 
-    SML_SECRET=... python -m debrief.collect --type SF50 --data data --max-days 8
+    python -m debrief.collect --type SF50 --data data --max-days 8
 
 Each run processes the newest unprocessed days first (yesterday, then backfill toward
 --since), up to --max-days. State lives in <data>/ (the repo's `data` branch):
